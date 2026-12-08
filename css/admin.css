@@ -376,7 +376,11 @@ table.admin-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  min-width: 720px;
+  min-width: 0;
+}
+
+table.admin-table.compact {
+  table-layout: fixed;
 }
 
 table.admin-table th,
@@ -385,6 +389,11 @@ table.admin-table td {
   border-bottom: 1px solid #ebe3d6;
   text-align: left;
   vertical-align: top;
+}
+
+table.admin-table.compact th,
+table.admin-table.compact td {
+  padding: 8px 10px;
 }
 
 table.admin-table th {
@@ -397,6 +406,51 @@ table.admin-table th {
 
 table.admin-table tr:hover td {
   background: #fcfaf6;
+}
+
+table.admin-table.compact .col-person { width: 26%; }
+table.admin-table.compact .col-mail { width: 34%; }
+table.admin-table.compact .col-class { width: 24%; }
+table.admin-table.compact .col-act { width: 16%; }
+
+.cell-stack {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cell-stack .primary {
+  font-weight: 800;
+  color: var(--text-main);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cell-stack .secondary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cell-stack .mail {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.act-stack {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.act-stack .admin-btn {
+  padding: 5px 9px;
+  font-size: 12px;
 }
 
 .role-pill {
