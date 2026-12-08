@@ -41,15 +41,6 @@ function isStaffRole(role) {
   return role === "teacher" || role === "admin";
 }
 
-function staffLinksHtml(role) {
-  if (!isStaffRole(role)) return "";
-  const review = `<a class="auth-btn primary" href="teacher-review.html">作業批改</a>`;
-  if (role === "admin") {
-    return `${review}<a class="auth-btn" href="roster-admin.html">名冊管理</a>`;
-  }
-  return review;
-}
-
 let currentUser = null;
 let currentProfile = null;
 let progressMap = {};
@@ -116,7 +107,6 @@ function renderAuthBar() {
   const name = currentProfile?.displayName || currentUser.displayName || currentUser.email;
   const photo = currentUser.photoURL || "";
   host.innerHTML = `
-    ${staffLinksHtml(role)}
     <div class="auth-user-chip" title="${currentUser.email}">
       ${photo ? `<img src="${photo}" alt="">` : ""}
       <div class="auth-user-meta">

@@ -242,12 +242,37 @@
       flex-shrink: 0;
     }
 
+    .top-bar-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 10px 12px;
+      margin-left: auto;
+      min-width: 0;
+    }
+    .top-bar-controls-sep {
+      width: 1px;
+      align-self: stretch;
+      min-height: 28px;
+      background: var(--border-color);
+      opacity: 0.95;
+    }
+    .top-bar-portal {
+      border-top: 1px solid var(--border-color);
+      background:
+        linear-gradient(180deg, color-mix(in srgb, var(--accent-primary) 7%, var(--bg-card)) 0%, var(--bg-main) 100%);
+    }
+    .top-bar-portal-inner {
+      max-width: 1420px;
+      margin: 0 auto;
+      padding: 10px 0 12px;
+    }
     /* Dropdown Theme Selector (風格選擇下拉選單) */
     .theme-selector-wrap {
       display: flex;
       align-items: center;
       gap: 8px;
-      margin-left: auto;
     }
     .theme-select-label {
       display: inline-flex;
@@ -451,6 +476,17 @@
     @media (max-width: 640px) {
       .top-bar {
         padding: 8px 10px;
+      }
+      .top-bar-controls {
+        width: 100%;
+        margin-left: 0;
+        justify-content: space-between;
+      }
+      .top-bar-controls-sep {
+        display: none;
+      }
+      .top-bar-portal-inner {
+        padding: 8px 0 10px;
       }
       .brand-badge {
         display: none;
@@ -930,7 +966,7 @@
     }
 
   </style>
-  <link rel="stylesheet" href="css/portal.css?v=2" />
+  <link rel="stylesheet" href="css/portal.css?v=4" />
 </head>
 <body id="top">
 
@@ -951,22 +987,37 @@
         </a>
       </div>
 
-      <div class="theme-selector-wrap">
-        <label for="theme-select" class="theme-select-label">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-          <span>風格選擇：</span>
-        </label>
-        <select id="theme-select" class="theme-select" aria-label="選擇手冊視覺風格">
-          <option value="zine">文青獨立雜誌</option>
-          <option value="ocean">洄瀾太平洋</option>
-          <option value="atlas">經典圖鑑風</option>
-          <option value="denim">Y2K 丹寧銀灰</option>
-          <option value="pine">縱谷松針森系</option>
-          <option value="mono">極簡黑白</option>
-        </select>
+      <div class="top-bar-controls">
+        <div class="theme-selector-wrap">
+          <label for="theme-select" class="theme-select-label">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+            <span>風格選擇：</span>
+          </label>
+          <select id="theme-select" class="theme-select" aria-label="選擇手冊視覺風格">
+            <option value="zine">文青獨立雜誌</option>
+            <option value="ocean">洄瀾太平洋</option>
+            <option value="atlas">經典圖鑑風</option>
+            <option value="denim">Y2K 丹寧銀灰</option>
+            <option value="pine">縱谷松針森系</option>
+            <option value="mono">極簡黑白</option>
+          </select>
+        </div>
+        <div class="top-bar-controls-sep" aria-hidden="true"></div>
+        <div class="auth-bar" id="auth-bar" aria-label="帳號登入"></div>
       </div>
+    </div>
 
-      <div class="auth-bar" id="auth-bar" aria-label="帳號登入"></div>
+    <!-- 檢核點／工作台：置頂並與風格選擇列區隔 -->
+    <div class="top-bar-portal">
+      <div class="top-bar-portal-inner">
+        <section class="checkpoint-panel checkpoint-panel--top" id="checkpoint-panel" aria-label="選課輔導強制檢核點">
+          <h3>選課輔導強制檢核點</h3>
+          <p class="cp-lead">採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。</p>
+          <div class="cp-login-hint" id="cp-login-hint"></div>
+          <ul class="checkpoint-list" id="checkpoint-list"></ul>
+          <div class="cp-status-line" id="cp-status-line" aria-live="polite"></div>
+        </section>
+      </div>
     </div>
   </header>
 
@@ -1003,15 +1054,6 @@
       <div class="atlas-showcase-box">
         <img src="assets/svg-atlas-chapters-showcase.svg?v=4" alt="花女選課經典圖鑑・純向量 SVG 徽章與七大篇章總覽" />
       </div>
-
-      <!-- Firebase 強制檢核點（登入後啟用；未登入仍可閱讀手冊） -->
-      <section class="checkpoint-panel" id="checkpoint-panel" aria-label="選課輔導強制檢核點">
-        <h3>選課輔導強制檢核點</h3>
-        <p class="cp-lead">採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。</p>
-        <div class="cp-login-hint" id="cp-login-hint"></div>
-        <ul class="checkpoint-list" id="checkpoint-list"></ul>
-        <div class="cp-status-line" id="cp-status-line" aria-live="polite"></div>
-      </section>
 
       <!-- Interactive Graduation Credit Calculator -->
             <section class="calc-box" id="credit-calculator">
@@ -2067,6 +2109,6 @@
       setTheme(urlTheme || saved || 'zine');
     })();
   </script>
-  <script type="module" src="js/portal.js?v=3"></script>
+  <script type="module" src="js/portal.js?v=4"></script>
 </body>
 </html>

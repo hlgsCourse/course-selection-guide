@@ -96,6 +96,16 @@ a.auth-btn {
   box-shadow: var(--shadow-card);
 }
 
+.checkpoint-panel--top {
+  margin: 0;
+  padding: 12px 14px;
+  border-color: color-mix(in srgb, var(--accent-primary) 28%, var(--border-color));
+  background: color-mix(in srgb, var(--bg-card) 88%, #fff);
+  box-shadow: none;
+  max-height: min(70vh, 640px);
+  overflow: auto;
+}
+
 .checkpoint-panel h3 {
   margin: 0 0 6px;
   font-family: var(--font-title);
@@ -103,10 +113,34 @@ a.auth-btn {
   font-size: 1.15rem;
 }
 
+.checkpoint-panel--top h3 {
+  font-size: 1.05rem;
+  margin-bottom: 4px;
+}
+
 .checkpoint-panel .cp-lead {
   margin: 0 0 12px;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+.checkpoint-panel--top .cp-lead {
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+
+.checkpoint-panel--top .checkpoint-list {
+  gap: 8px;
+}
+
+.checkpoint-panel--top .checkpoint-item {
+  padding: 10px 12px;
+}
+
+@media (max-width: 900px) {
+  .checkpoint-panel--top {
+    padding: 10px 12px;
+  }
 }
 
 .checkpoint-list {
