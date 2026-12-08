@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>待批改檢核｜花女選課手冊</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    body { margin: 0; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; background: #f7f4ef; color: #292524; padding: 24px; }
+    main { max-width: 880px; margin: 0 auto; background: #fffefb; border: 1px solid #d6c7b2; border-radius: 12px; padding: 20px; }
+    h1 { font-size: 1.35rem; margin: 0 0 8px; }
+    .lead { color: #57534e; font-size: 14px; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border: 1px solid #e7e0d5; padding: 8px; vertical-align: top; text-align: left; }
+    th { background: #f3ede2; }
+    pre { white-space: pre-wrap; margin: 0; font-size: 11.5px; max-height: 140px; overflow: auto; }
+    #msg { margin-top: 12px; font-size: 13px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>待批改檢核佇列</h1>
+    <p class="lead">teacher／admin 可批准或退回 <code>submitted</code> 作業（學分試算、選組意向）。</p>
+    <div id="auth-bar" class="auth-bar" style="margin-bottom:14px;"></div>
+    <div class="actions" style="margin-bottom:12px; display:flex; gap:8px;">
+      <button type="button" class="auth-btn primary" id="btn-refresh">重新整理</button>
+      <a class="auth-btn" href="index.html">回手冊</a>
+      <a class="auth-btn" href="roster-admin.html">名冊管理</a>
+    </div>
+    <div id="table-wrap"></div>
+    <div id="msg"></div>
+  </main>
+
+  <script type="module">
+    import {
+      isFirebaseConfigured,
+      watchAuth,
+      signInWithGoogle,
+      signOutUser,
+      ensureProfile,
+      listPendingReviews,
+      reviewProgress,
+    } from "./js/firebase-app.js";
+
+    const authBar = document.getElementById("auth-bar");
+    const wrap = document.getElementById("table-wrap");
+    const msg = document.getElementById("msg");
+    let user = null;
+    let profile = null;
+
+    function setMsg(t, err) {
+      msg.textContent = t || "";
+      msg.style.color = err ? "#991b1b" : "#166534";
+    }
+
+    function renderAuth() {
+      if (!isFirebaseConfigured()) {
+        authBar.innerHTML = `<span class="auth-config-warn">請先設定 firebase-config.js</span>`;
+        return;
+      }
+      if (!user) {
+        authBar.innerHTML = `<button type="button" class="auth-btn primary" id="login">Google 登入</button>`;
+        document.getElementById("login").onclick = () => signInWithGoogle().catch((e) => setMsg(e.message, true));
+        return;
+      }
+      authBar.innerHTML = `
+        <span class="auth-user-chip"><div class="auth-user-meta"><strong>${user.email}</strong><span>${profile?.role || "?"}</span></div></span>
+        <button type="button" class="auth-btn" id="logout">登出</button>`;
+      document.getElementById("logout").onclick = () => signOutUser();
+    }
+
+    async function load() {
+      if (!profile || !["teacher", "admin"].includes(profile.role)) {
+        wrap.innerHTML = `<p>需要 teacher 或 admin 權限。</p>`;
+        return;
+      }
+      const rows = await listPendingReviews();
+      if (!rows.length) {
+        wrap.innerHTML = `<p>目前沒有待批改項目。</p>`;
+        return;
+      }
+      wrap.innerHTML = `
+        <table>
+          <thead><tr><th>學生 uid</th><th>關卡</th><th>內容快照</th><th>操作</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `
+              <tr data-id="${r.id}">
+                <td>${r.uid}<br/><small>${r.updatedAt?.toDate ? r.updatedAt.toDate().toLocaleString() : ""}</small></td>
+                <td>${r.checkpointId}</td>
+                <td><pre>${JSON.stringify(r.payload, null, 2)}</pre></td>
+                <td>
+                  <button type="button" class="auth-btn primary" data-act="approve">批准</button>
+                  <button type="button" class="auth-btn" data-act="reject">退回</button>
+                </td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`;
+      wrap.querySelectorAll("button[data-act]").forEach((btn) => {
+        btn.onclick = async () => {
+          const id = btn.closest("tr").dataset.id;
+          const decision = btn.dataset.act === "approve" ? "approve" : "reject";
+          try {
+            await reviewProgress(id, user.uid, decision, decision === "approve" ? "OK" : "請修正後重送");
+            setMsg(decision === "approve" ? "已批准" : "已退回");
+            await load();
+          } catch (e) {
+            setMsg(e.message || String(e), true);
+          }
+        };
+      });
+    }
+
+    document.getElementById("btn-refresh").onclick = () => load().catch((e) => setMsg(e.message, true));
+
+    if (isFirebaseConfigured()) {
+      watchAuth(async (u) => {
+        user = u;
+        profile = u ? await ensureProfile(u) : null;
+        renderAuth();
+        if (u) await load();
+        else wrap.innerHTML = "";
+      });
+    } else {
+      renderAuth();
+      setMsg("尚未設定 Firebase。", true);
+    }
+  </script>
+</body>
+</html>

@@ -930,6 +930,7 @@
     }
 
   </style>
+  <link rel="stylesheet" href="css/portal.css" />
 </head>
 <body id="top">
 
@@ -964,6 +965,8 @@
           <option value="mono">極簡黑白</option>
         </select>
       </div>
+
+      <div class="auth-bar" id="auth-bar" aria-label="帳號登入"></div>
     </div>
   </header>
 
@@ -1000,6 +1003,15 @@
       <div class="atlas-showcase-box">
         <img src="assets/svg-atlas-chapters-showcase.svg?v=4" alt="花女選課經典圖鑑・純向量 SVG 徽章與七大篇章總覽" />
       </div>
+
+      <!-- Firebase 強制檢核點（登入後啟用；未登入仍可閱讀手冊） -->
+      <section class="checkpoint-panel" id="checkpoint-panel" aria-label="選課輔導強制檢核點">
+        <h3>選課輔導強制檢核點</h3>
+        <p class="cp-lead">採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。</p>
+        <div class="cp-login-hint" id="cp-login-hint"></div>
+        <ul class="checkpoint-list" id="checkpoint-list"></ul>
+        <div class="cp-status-line" id="cp-status-line" aria-live="polite"></div>
+      </section>
 
       <!-- Interactive Graduation Credit Calculator -->
             <section class="calc-box" id="credit-calculator">
@@ -1962,10 +1974,12 @@
     };
 
     let currentCalcPattern = 'regular';
+    window.currentCalcPattern = currentCalcPattern;
 
     function selectCalcPattern(patKey) {
       if (!CALC_CONFIGS[patKey]) patKey = 'regular';
       currentCalcPattern = patKey;
+      window.currentCalcPattern = currentCalcPattern;
       const cfg = CALC_CONFIGS[patKey];
 
       // Update main pattern tab active states
@@ -2053,5 +2067,6 @@
       setTheme(urlTheme || saved || 'zine');
     })();
   </script>
+  <script type="module" src="js/portal.js"></script>
 </body>
 </html>

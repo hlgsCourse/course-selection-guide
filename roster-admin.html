@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>名冊匯入｜花女選課手冊 Firebase</title>
+  <link rel="stylesheet" href="css/portal.css" />
+  <style>
+    body {
+      margin: 0;
+      font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      background: #f7f4ef;
+      color: #292524;
+      padding: 24px;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #fffefb;
+      border: 1px solid #d6c7b2;
+      border-radius: 12px;
+      padding: 20px;
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 8px; }
+    .lead { color: #57534e; font-size: 14px; margin-bottom: 16px; }
+    label { display: block; font-size: 13px; font-weight: 700; margin: 10px 0 4px; }
+    input, select, textarea {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px 10px;
+      border: 1.5px solid #d6c7b2;
+      border-radius: 8px;
+      font: inherit;
+    }
+    textarea { min-height: 140px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    #msg { margin-top: 12px; font-size: 13px; font-weight: 700; }
+    @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Roster 名冊管理（admin）</h1>
+    <p class="lead">僅 <code>profiles.role = admin</code> 可寫入。可單筆新增，或貼上 CSV（email,role,className,cohort,studentNo,displayName）。</p>
+    <div id="auth-bar" class="auth-bar" style="margin-bottom:14px;"></div>
+
+    <div class="row">
+      <div>
+        <label for="email">email</label>
+        <input id="email" type="email" placeholder="student@gms.hlgs.hlc.edu.tw" />
+      </div>
+      <div>
+        <label for="role">role</label>
+        <select id="role">
+          <option value="student">student</option>
+          <option value="teacher">teacher</option>
+          <option value="admin">admin</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label for="className">className</label>
+        <input id="className" placeholder="101" />
+      </div>
+      <div>
+        <label for="cohort">cohort</label>
+        <input id="cohort" placeholder="115" />
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label for="studentNo">studentNo</label>
+        <input id="studentNo" />
+      </div>
+      <div>
+        <label for="displayName">displayName</label>
+        <input id="displayName" />
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="auth-btn primary" id="btn-save">儲存單筆</button>
+      <a class="auth-btn" href="index.html">回手冊</a>
+    </div>
+
+    <label for="csv">批次 CSV</label>
+    <textarea id="csv" placeholder="email,role,className,cohort,studentNo,displayName&#10;a@gms.hlgs.hlc.edu.tw,student,101,115,1150101,王小明"></textarea>
+    <div class="actions">
+      <button type="button" class="auth-btn primary" id="btn-csv">匯入 CSV</button>
+    </div>
+    <div id="msg"></div>
+  </main>
+
+  <script type="module">
+    import {
+      isFirebaseConfigured,
+      watchAuth,
+      signInWithGoogle,
+      signOutUser,
+      ensureProfile,
+      upsertRosterEntry,
+    } from "./js/firebase-app.js";
+
+    const authBar = document.getElementById("auth-bar");
+    const msg = document.getElementById("msg");
+    let profile = null;
+
+    function setMsg(t, err) {
+      msg.textContent = t || "";
+      msg.style.color = err ? "#991b1b" : "#166534";
+    }
+
+    function renderAuth(user) {
+      if (!isFirebaseConfigured()) {
+        authBar.innerHTML = `<span class="auth-config-warn">請先設定 firebase-config.js</span>`;
+        return;
+      }
+      if (!user) {
+        authBar.innerHTML = `<button type="button" class="auth-btn primary" id="login">Google 登入</button>`;
+        document.getElementById("login").onclick = () => signInWithGoogle().catch((e) => setMsg(e.message, true));
+        return;
+      }
+      authBar.innerHTML = `
+        <span class="auth-user-chip"><div class="auth-user-meta"><strong>${user.email}</strong><span>${profile?.role || "?"}</span></div></span>
+        <button type="button" class="auth-btn" id="logout">登出</button>`;
+      document.getElementById("logout").onclick = () => signOutUser();
+    }
+
+    async function requireAdmin() {
+      if (profile?.role !== "admin") {
+        throw new Error("需要 admin 權限（請先把你的 email 放進 bootstrapAdminEmails 或 roster）。");
+      }
+    }
+
+    document.getElementById("btn-save").onclick = async () => {
+      try {
+        await requireAdmin();
+        await upsertRosterEntry({
+          email: document.getElementById("email").value,
+          role: document.getElementById("role").value,
+          className: document.getElementById("className").value,
+          cohort: document.getElementById("cohort").value,
+          studentNo: document.getElementById("studentNo").value,
+          displayName: document.getElementById("displayName").value,
+        });
+        setMsg("已儲存單筆名冊。");
+      } catch (e) {
+        setMsg(e.message || String(e), true);
+      }
+    };
+
+    document.getElementById("btn-csv").onclick = async () => {
+      try {
+        await requireAdmin();
+        const lines = document.getElementById("csv").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let n = 0;
+        for (const line of lines) {
+          if (line.toLowerCase().startsWith("email,")) continue;
+          const [email, role, className, cohort, studentNo, displayName] = line.split(",").map((s) => s.trim());
+          if (!email) continue;
+          await upsertRosterEntry({ email, role, className, cohort, studentNo, displayName });
+          n += 1;
+        }
+        setMsg(`已匯入 ${n} 筆。`);
+      } catch (e) {
+        setMsg(e.message || String(e), true);
+      }
+    };
+
+    if (isFirebaseConfigured()) {
+      watchAuth(async (user) => {
+        profile = null;
+        if (user) {
+          try {
+            profile = await ensureProfile(user);
+            setMsg(`已登入：${user.email}（角色：${profile.role}）`);
+          } catch (e) {
+            console.error(e);
+            setMsg(
+              `Google 已登入（${user.email}），但寫入 profiles 失敗：${e.code || ""} ${e.message || e}。請檢查 Firestore 規則是否已「發布」。`,
+              true
+            );
+          }
+        }
+        renderAuth(user);
+      });
+    } else {
+      renderAuth(null);
+      setMsg("尚未設定 Firebase。", true);
+    }
+  </script>
+</body>
+</html>

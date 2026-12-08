@@ -1,0 +1,6 @@
+# local overrides (optional)
+.js/firebase-config.local.js
+.firebase/
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,70 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profileDoc() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+
+    function hasProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+
+    function roleIs(role) {
+      return hasProfile() && profileDoc().role == role;
+    }
+
+    function isStaff() {
+      return hasProfile() && profileDoc().role in ['teacher', 'admin'];
+    }
+
+    function isAdmin() {
+      return roleIs('admin');
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    match /roster/{email} {
+      // 登入後可比對自己的名冊；寫入僅 admin
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /profiles/{uid} {
+      allow read: if isOwner(uid) || isStaff();
+      allow create: if isOwner(uid);
+      allow update: if isOwner(uid) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /progress/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isStaff());
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasAll(['uid', 'checkpointId', 'status']);
+      allow update: if signedIn() && (
+        (resource.data.uid == request.auth.uid
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.checkpointId == resource.data.checkpointId)
+        || isStaff()
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /comments/{id} {
+      allow read: if signedIn() && (
+        resource.data.authorId == request.auth.uid
+        || resource.data.studentUid == request.auth.uid
+        || isStaff()
+      );
+      allow create: if signedIn()
+        && request.resource.data.authorId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+  }
+}

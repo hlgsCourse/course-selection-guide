@@ -1,0 +1,224 @@
+/* Firebase portal: auth bar + checkpoint panel (uses handbook CSS variables) */
+.auth-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.auth-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 4px 10px 4px 4px;
+  border: 1.5px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-main);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.auth-user-chip img {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.auth-user-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.auth-user-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-user-meta span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.auth-btn {
+  appearance: none;
+  border: 1.5px solid var(--accent-primary);
+  background: var(--bg-card);
+  color: var(--accent-primary);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 7px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.auth-btn.primary {
+  background: var(--accent-primary);
+  color: var(--text-table-head);
+}
+
+.auth-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.auth-config-warn {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #b45309;
+  max-width: 160px;
+  line-height: 1.25;
+}
+
+.checkpoint-panel {
+  margin: 16px 0 20px;
+  padding: 16px 18px;
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
+}
+
+.checkpoint-panel h3 {
+  margin: 0 0 6px;
+  font-family: var(--font-title);
+  color: var(--accent-primary);
+  font-size: 1.15rem;
+}
+
+.checkpoint-panel .cp-lead {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.checkpoint-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.checkpoint-item {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--bg-main);
+}
+
+.checkpoint-item.locked {
+  opacity: 0.55;
+}
+
+.checkpoint-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.checkpoint-item-head strong {
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.cp-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--badge-bg);
+  color: var(--badge-text);
+}
+
+.cp-badge.ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.cp-badge.wait {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.cp-badge.no {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.checkpoint-item p {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.checkpoint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.checkpoint-actions textarea,
+.checkpoint-actions select,
+.checkpoint-actions input[type="text"] {
+  width: 100%;
+  font-family: var(--font-body);
+  font-size: 13px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-main);
+}
+
+.checkpoint-actions textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.cp-quiz-q {
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.cp-status-line {
+  margin-top: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.cp-login-hint {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--quote-bg);
+  border-left: 4px solid var(--quote-border);
+  font-size: 13.5px;
+  color: var(--text-main);
+}
+
+@media (max-width: 900px) {
+  .auth-user-chip {
+    max-width: 140px;
+  }
+  .auth-user-meta span {
+    display: none;
+  }
+  .auth-config-warn {
+    display: none;
+  }
+}
