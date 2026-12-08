@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/portal.css?v=2" />
-  <link rel="stylesheet" href="css/admin.css?v=3" />
+  <link rel="stylesheet" href="css/admin.css?v=4" />
 </head>
-<body class="admin-shell">
+<body class="admin-shell is-locked">
   <header class="admin-top">
     <div class="admin-top-inner">
       <div class="admin-brand">
@@ -20,11 +20,11 @@
       <nav class="admin-nav" aria-label="管理選單">
         <a href="roster-admin.html">名冊管理</a>
         <a class="active" href="teacher-review.html">作業批改</a>
-        <a href="index.html">回選課手冊</a>
+        <a href="index.html" data-public>回選課手冊</a>
       </nav>
       <div id="auth-bar" class="auth-slot"></div>
     </div>
-    <div class="admin-action-bar">
+    <div class="admin-action-bar" id="action-bar" hidden>
       <div class="admin-action-inner">
         <div class="admin-action-copy">
           <strong>被動載入資料</strong>
@@ -40,7 +40,15 @@
     </div>
   </header>
 
-  <div class="admin-wrap">
+  <div class="admin-gate" id="admin-gate">
+    <div class="admin-gate-card">
+      <h2 id="gate-title">正在確認身分…</h2>
+      <p id="gate-text">請稍候，系統正在確認是否可進入管理頁面。</p>
+      <div class="admin-gate-actions" id="gate-actions"></div>
+    </div>
+  </div>
+
+  <div class="admin-wrap" id="admin-app" hidden>
     <section class="admin-hero">
       <p>審核學生送出的「畢業學分試算」與「選組／數學意向」。教師或管理員登入後，可批准通過或退回請學生修正。</p>
     </section>
@@ -84,12 +92,19 @@
     const msg = document.getElementById("msg");
     const statusBar = document.getElementById("status-bar");
     const toast = document.getElementById("toast");
+    const adminApp = document.getElementById("admin-app");
+    const adminGate = document.getElementById("admin-gate");
+    const actionBar = document.getElementById("action-bar");
+    const gateTitle = document.getElementById("gate-title");
+    const gateText = document.getElementById("gate-text");
+    const gateActions = document.getElementById("gate-actions");
     let user = null;
     let profile = null;
     let listLoaded = false;
     let toastTimer = null;
 
     const ROLE_ZH = { student: "學生", teacher: "教師", admin: "管理員" };
+    const ALLOWED_ROLES = ["teacher", "admin"];
     const CP_TITLE = Object.fromEntries(CHECKPOINTS.map((c) => [c.id, c.title]));
 
     function setMsg(t, err) {
@@ -119,6 +134,70 @@
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;");
+    }
+
+    function hasAccess() {
+      return Boolean(user && ALLOWED_ROLES.includes(profile?.role));
+    }
+
+    function setLocked(locked) {
+      document.body.classList.toggle("is-locked", locked);
+      if (adminGate) adminGate.hidden = !locked;
+      if (adminApp) adminApp.hidden = locked;
+      if (actionBar) actionBar.hidden = locked;
+      if (locked && statusBar) statusBar.hidden = true;
+    }
+
+    function renderGate(mode, detail) {
+      setLocked(true);
+      gateActions.innerHTML = "";
+      if (mode === "loading") {
+        gateTitle.textContent = "正在確認身分…";
+        gateText.textContent = "請稍候，系統正在確認是否可進入作業批改頁面。";
+        return;
+      }
+      if (mode === "login") {
+        gateTitle.textContent = "請先登入教師或管理員帳號";
+        gateText.textContent =
+          "作業批改僅供教師／管理員使用。未登入或一般使用者無法瀏覽此頁操作介面，請回選課手冊或以授權帳號登入。";
+        gateActions.innerHTML = `
+          <button type="button" class="admin-btn primary" id="gate-login">使用 Google 登入</button>
+          <a class="admin-btn ghost" href="index.html">回選課手冊</a>`;
+        document.getElementById("gate-login").onclick = () =>
+          signInWithGoogle().catch((e) => setMsg(e.message, true));
+        return;
+      }
+      if (mode === "denied") {
+        gateTitle.textContent = "沒有批改權限";
+        gateText.textContent =
+          detail ||
+          "你的帳號已登入，但不是教師或管理員，無法進入作業批改。請回選課手冊。";
+        gateActions.innerHTML = `
+          <a class="admin-btn primary" href="index.html">回選課手冊</a>
+          <button type="button" class="admin-btn ghost" id="gate-logout">登出</button>`;
+        document.getElementById("gate-logout").onclick = async () => {
+          try {
+            await signOutUser();
+          } finally {
+            location.replace("index.html");
+          }
+        };
+        return;
+      }
+      gateTitle.textContent = "無法進入管理頁面";
+      gateText.textContent = detail || "系統設定未完成，暫時無法使用管理功能。";
+      gateActions.innerHTML = `<a class="admin-btn primary" href="index.html">回選課手冊</a>`;
+    }
+
+    function unlockApp() {
+      setLocked(false);
+      document.getElementById("stat-role").textContent =
+        ROLE_ZH[profile?.role] || profile?.role || "—";
+      resetStats();
+      wrap.innerHTML = `<div class="empty">尚未讀取清單。請按頂部「讀取資料」。</div>`;
+      setMsg(
+        `已登入：${user.email}（${ROLE_ZH[profile?.role] || profile?.role || "未定"}）。請按頂部「讀取資料」載入待審核清單。`
+      );
     }
 
     function resetStats() {
@@ -268,31 +347,38 @@
       load().catch((e) => setMsg(e.message || String(e), true));
 
     if (isFirebaseConfigured()) {
+      renderGate("loading");
       watchAuth(async (u) => {
         user = u;
         profile = null;
         listLoaded = false;
-        if (user) {
-          try {
-            profile = await ensureProfile(user);
-            document.getElementById("stat-role").textContent =
-              ROLE_ZH[profile?.role] || profile?.role || "—";
-            resetStats();
-            wrap.innerHTML = `<div class="empty">尚未讀取清單。請按頂部「讀取資料」。</div>`;
-            setMsg(
-              `已登入：${user.email}（${ROLE_ZH[profile?.role] || profile?.role || "未定"}）。請按頂部「讀取資料」載入待審核清單。`
-            );
-          } catch (e) {
-            setMsg(`登入後讀取身分失敗：${e.message || e}`, true);
-          }
-        } else {
+        if (!user) {
           document.getElementById("stat-role").textContent = "—";
           resetStats();
           wrap.innerHTML = `<div class="empty">請先登入。</div>`;
+          renderGate("login");
+          renderAuth();
+          return;
         }
-        renderAuth();
+        try {
+          profile = await ensureProfile(user);
+          renderAuth();
+          if (!hasAccess()) {
+            renderGate(
+              "denied",
+              `目前身分為「${ROLE_ZH[profile?.role] || profile?.role || "未定"}」，作業批改僅限教師或管理員。`
+            );
+            return;
+          }
+          unlockApp();
+        } catch (e) {
+          renderAuth();
+          renderGate("denied", `登入後讀取身分失敗：${e.message || e}`);
+          setMsg(`登入後讀取身分失敗：${e.message || e}`, true);
+        }
       });
     } else {
+      renderGate("config", "系統尚未完成 Firebase 設定。");
       renderAuth();
       setMsg("系統尚未完成 Firebase 設定。", true);
     }
