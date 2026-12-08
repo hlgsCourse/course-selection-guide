@@ -25,6 +25,30 @@ const STATUS_LABEL = {
   failed: { text: "未及格", cls: "no" },
 };
 
+const ROLE_ZH = {
+  student: "學生",
+  teacher: "教師",
+  admin: "管理員",
+  pending: "待綁定",
+};
+
+function roleLabel(role) {
+  return ROLE_ZH[role] || role || "pending";
+}
+
+function isStaffRole(role) {
+  return role === "teacher" || role === "admin";
+}
+
+function staffLinksHtml(role) {
+  if (!isStaffRole(role)) return "";
+  const review = `<a class="auth-btn primary" href="teacher-review.html">作業批改</a>`;
+  if (role === "admin") {
+    return `${review}<a class="auth-btn" href="roster-admin.html">名冊管理</a>`;
+  }
+  return review;
+}
+
 let currentUser = null;
 let currentProfile = null;
 let progressMap = {};
@@ -91,11 +115,12 @@ function renderAuthBar() {
   const name = currentProfile?.displayName || currentUser.displayName || currentUser.email;
   const photo = currentUser.photoURL || "";
   host.innerHTML = `
+    ${staffLinksHtml(role)}
     <div class="auth-user-chip" title="${currentUser.email}">
       ${photo ? `<img src="${photo}" alt="">` : ""}
       <div class="auth-user-meta">
         <strong>${escapeHtml(name)}</strong>
-        <span>${escapeHtml(role)} · ${escapeHtml(currentProfile?.className || "未分班")}${currentProfile?.seatNo ? "／座號 " + escapeHtml(currentProfile.seatNo) : ""}</span>
+        <span>${escapeHtml(roleLabel(role))} · ${escapeHtml(currentProfile?.className || "未分班")}${currentProfile?.seatNo ? "／座號 " + escapeHtml(currentProfile.seatNo) : ""}</span>
       </div>
     </div>
     <button type="button" class="auth-btn" id="btn-google-logout">登出</button>
@@ -136,13 +161,70 @@ function renderCheckpoints() {
 
   if (hint) hint.hidden = true;
 
+  const panelTitle = document.querySelector("#checkpoint-panel h3");
+  const panelLead = document.querySelector("#checkpoint-panel .cp-lead");
+
   if (currentProfile?.role === "pending") {
+    if (panelTitle) panelTitle.textContent = "選課輔導強制檢核點";
+    if (panelLead) {
+      panelLead.textContent =
+        "採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。";
+    }
     list.innerHTML = `
       <li class="checkpoint-item">
-        <div class="checkpoint-item-head"><strong>帳號待綁定名冊</strong><span class="cp-badge wait">pending</span></div>
-        <p>你的信箱尚未出現在 roster 名冊。請聯繫課諮／教務匯入後再重新登入。管理員可開啟 roster-admin.html 匯入。</p>
+        <div class="checkpoint-item-head"><strong>帳號待綁定名冊</strong><span class="cp-badge wait">待綁定</span></div>
+        <p>你的信箱尚未出現在 roster 名冊。請聯繫課諮／教務匯入後再重新登入。管理員可由右上角「名冊管理」匯入。</p>
       </li>`;
     return;
+  }
+
+  if (isStaffRole(currentProfile?.role)) {
+    const isAdmin = currentProfile.role === "admin";
+    if (panelTitle) panelTitle.textContent = "教師／管理員工作台";
+    if (panelLead) {
+      panelLead.textContent = isAdmin
+        ? "你目前以管理員身分登入。請由此進入作業批改或名冊管理後台。"
+        : "你目前以教師身分登入。請由此進入作業批改後台，審核學生送出的檢核作業。";
+    }
+    list.innerHTML = `
+      <li class="checkpoint-item staff-entry">
+        <div class="checkpoint-item-head">
+          <strong>作業批改</strong>
+          <span class="cp-badge wait">教師／管理員</span>
+        </div>
+        <p>審核學生送出的畢業學分試算與選組／數學意向，可批准通過或退回修正。</p>
+        <div class="checkpoint-actions">
+          <a class="auth-btn primary" href="teacher-review.html">前往作業批改 →</a>
+        </div>
+      </li>
+      ${
+        isAdmin
+          ? `<li class="checkpoint-item staff-entry">
+        <div class="checkpoint-item-head">
+          <strong>名冊管理</strong>
+          <span class="cp-badge ok">僅管理員</span>
+        </div>
+        <p>維護師生登入名冊（匯入 CSV、新增／修改身分與班級）。</p>
+        <div class="checkpoint-actions">
+          <a class="auth-btn primary" href="roster-admin.html">前往名冊管理 →</a>
+        </div>
+      </li>`
+          : ""
+      }
+      <li class="checkpoint-item">
+        <div class="checkpoint-item-head">
+          <strong>學生檢核流程</strong>
+          <span class="cp-badge">說明</span>
+        </div>
+        <p>學生登入後會依序完成閱讀確認、學分試算、選組意向、測驗與課諮反思；需批改的項目會出現在「作業批改」佇列。</p>
+      </li>`;
+    return;
+  }
+
+  if (panelTitle) panelTitle.textContent = "選課輔導強制檢核點";
+  if (panelLead) {
+    panelLead.textContent =
+      "採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。";
   }
 
   list.innerHTML = CHECKPOINTS.map((cp, index) => {
@@ -317,7 +399,7 @@ async function handleUser(user) {
     progressMap = await listProgressForUser(user.uid);
     renderAuthBar();
     renderCheckpoints();
-    setStatus(`已登入：${user.email}（${currentProfile.role}）`);
+    setStatus(`已登入：${user.email}（${roleLabel(currentProfile.role)}）`);
   } catch (err) {
     console.error(err);
     currentProfile = null;

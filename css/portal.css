@@ -2,8 +2,17 @@
 .auth-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
+}
+
+a.auth-btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
 }
 
 .auth-user-chip {
@@ -211,6 +220,11 @@
   color: var(--text-main);
 }
 
+.checkpoint-item.staff-entry {
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-primary) 6%, var(--bg-main));
+}
+
 @media (max-width: 900px) {
   .auth-user-chip {
     max-width: 140px;
@@ -220,5 +234,9 @@
   }
   .auth-config-warn {
     display: none;
+  }
+  .auth-bar .auth-btn {
+    padding: 6px 10px;
+    font-size: 12px;
   }
 }
