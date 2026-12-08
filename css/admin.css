@@ -208,6 +208,41 @@ body.admin-shell {
   display: grid;
   grid-template-columns: 1.1fr 0.9fr;
   gap: 18px;
+  align-items: start;
+}
+
+.admin-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.admin-tools .panel,
+.grid-2 > .panel,
+.grid-2 > div {
+  align-self: start;
+  height: auto;
+}
+
+.hint-box table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.hint-box th,
+.hint-box td {
+  border: 1px solid #e7dcc8;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.hint-box th {
+  background: #f3ede2;
+  font-weight: 800;
 }
 
 .field {
@@ -537,6 +572,7 @@ table.admin-table.compact .col-act { width: 16%; }
 @media (max-width: 900px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2 { grid-template-columns: 1fr; }
+  .admin-tools { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 560px) {
