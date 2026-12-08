@@ -438,7 +438,8 @@
         <table class="admin-table compact">
           <thead>
             <tr>
-              <th class="col-person">姓名／身分</th>
+              <th class="col-person">姓名</th>
+              <th class="col-role">身分</th>
               <th class="col-class">班級</th>
               <th class="col-seat">班號</th>
               <th class="col-cohort">屆別</th>
@@ -452,14 +453,12 @@
                 (r) => `
               <tr>
                 <td>
-                  <div class="cell-stack">
-                    <div class="name-row">
-                      <div class="primary">${escapeHtml(r.displayName || "（未填姓名）")}</div>
-                      <button type="button" class="mail-icon-btn" data-act="mail" data-email="${escapeHtml(r.email)}" title="${escapeHtml(r.email)}&#10;點擊複製信箱" aria-label="複製信箱 ${escapeHtml(r.email)}">${mailIcon}</button>
-                    </div>
-                    <div><span class="role-pill ${escapeHtml(r.role || "")}">${escapeHtml(ROLE_ZH[r.role] || r.role || "—")}</span></div>
+                  <div class="name-row">
+                    <div class="primary">${escapeHtml(r.displayName || "（未填姓名）")}</div>
+                    <button type="button" class="mail-icon-btn" data-act="mail" data-email="${escapeHtml(r.email)}" title="${escapeHtml(r.email)}&#10;點擊複製信箱" aria-label="複製信箱 ${escapeHtml(r.email)}">${mailIcon}</button>
                   </div>
                 </td>
+                <td><span class="role-pill ${escapeHtml(r.role || "")}">${escapeHtml(ROLE_ZH[r.role] || r.role || "—")}</span></td>
                 <td>${escapeHtml(r.className || "—")}</td>
                 <td>${escapeHtml(r.seatNo || "—")}</td>
                 <td>${escapeHtml(r.cohort || "—")}</td>
