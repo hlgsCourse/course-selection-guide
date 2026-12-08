@@ -408,8 +408,11 @@ table.admin-table tr:hover td {
   background: #fcfaf6;
 }
 
-table.admin-table.compact .col-person { width: 42%; }
-table.admin-table.compact .col-class { width: 40%; }
+table.admin-table.compact .col-person { width: 28%; }
+table.admin-table.compact .col-class { width: 12%; }
+table.admin-table.compact .col-seat { width: 12%; }
+table.admin-table.compact .col-cohort { width: 12%; }
+table.admin-table.compact .col-student-no { width: 18%; }
 table.admin-table.compact .col-act { width: 18%; }
 
 .cell-stack {

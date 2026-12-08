@@ -439,26 +439,17 @@
           <thead>
             <tr>
               <th class="col-person">姓名／身分</th>
-              <th class="col-class">班級資訊</th>
+              <th class="col-class">班級</th>
+              <th class="col-seat">班號</th>
+              <th class="col-cohort">屆別</th>
+              <th class="col-student-no">學號</th>
               <th class="col-act">操作</th>
             </tr>
           </thead>
           <tbody>
             ${pageRows
-              .map((r) => {
-                const classLine = [
-                  r.className ? `${r.className} 班` : "未填班級",
-                  r.seatNo ? `座號 ${r.seatNo}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                const metaLine = [
-                  r.cohort ? `${r.cohort} 級` : "",
-                  r.studentNo ? `學號 ${r.studentNo}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                return `
+              .map(
+                (r) => `
               <tr>
                 <td>
                   <div class="cell-stack">
@@ -469,20 +460,18 @@
                     <div><span class="role-pill ${escapeHtml(r.role || "")}">${escapeHtml(ROLE_ZH[r.role] || r.role || "—")}</span></div>
                   </div>
                 </td>
-                <td>
-                  <div class="cell-stack">
-                    <div class="primary">${escapeHtml(classLine)}</div>
-                    <div class="secondary">${escapeHtml(metaLine || "—")}</div>
-                  </div>
-                </td>
+                <td>${escapeHtml(r.className || "—")}</td>
+                <td>${escapeHtml(r.seatNo || "—")}</td>
+                <td>${escapeHtml(r.cohort || "—")}</td>
+                <td>${escapeHtml(r.studentNo || "—")}</td>
                 <td>
                   <div class="act-stack">
                     <button type="button" class="admin-btn ghost" data-act="edit" data-email="${escapeHtml(r.email)}">帶入</button>
                     <button type="button" class="admin-btn danger" data-act="del" data-email="${escapeHtml(r.email)}">刪除</button>
                   </div>
                 </td>
-              </tr>`;
-              })
+              </tr>`
+              )
               .join("")}
           </tbody>
         </table>`;
