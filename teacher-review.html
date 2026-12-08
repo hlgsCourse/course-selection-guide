@@ -42,12 +42,12 @@
       <div class="panel-head">
         <div>
           <h2>待審核清單</h2>
-          <p>點「批准」後該關卡視為通過；「退回」後學生需重新送出。</p>
+          <p>為節省讀取次數，登入後請按「讀取資料」再載入；點「批准」通過，「退回」請學生修正。</p>
         </div>
-        <button type="button" class="admin-btn ghost" id="btn-refresh">重新整理</button>
+        <button type="button" class="admin-btn primary" id="btn-load">讀取資料</button>
       </div>
       <div class="panel-body">
-        <div id="table-wrap"><div class="empty">登入教師或管理員帳號後載入。</div></div>
+        <div id="table-wrap"><div class="empty">登入後請按右上角「讀取資料」載入待審核清單。</div></div>
         <div class="msg" id="msg" aria-live="polite"></div>
       </div>
     </section>
@@ -70,6 +70,7 @@
     const msg = document.getElementById("msg");
     let user = null;
     let profile = null;
+    let listLoaded = false;
 
     const ROLE_ZH = { student: "學生", teacher: "教師", admin: "管理員" };
     const CP_TITLE = Object.fromEntries(CHECKPOINTS.map((c) => [c.id, c.title]));
@@ -85,6 +86,12 @@
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;");
+    }
+
+    function resetStats() {
+      document.getElementById("stat-pending").textContent = "—";
+      document.getElementById("stat-credit").textContent = "—";
+      document.getElementById("stat-stream").textContent = "—";
     }
 
     function renderAuth() {
@@ -122,95 +129,126 @@
       return JSON.stringify(payload, null, 2);
     }
 
-    async function load() {
+    async function load(options = {}) {
+      const { silent = false } = options;
       const role = profile?.role;
       document.getElementById("stat-role").textContent = ROLE_ZH[role] || role || "—";
       if (!role || !["teacher", "admin"].includes(role)) {
+        listLoaded = false;
         wrap.innerHTML = `<div class="empty">需要教師或管理員身分才能批改。</div>`;
         document.getElementById("stat-pending").textContent = "0";
         document.getElementById("stat-credit").textContent = "0";
         document.getElementById("stat-stream").textContent = "0";
-        return;
-      }
-      const rows = await listPendingReviews();
-      document.getElementById("stat-pending").textContent = String(rows.length);
-      document.getElementById("stat-credit").textContent = String(rows.filter((r) => r.checkpointId === "cp-credit-calc").length);
-      document.getElementById("stat-stream").textContent = String(rows.filter((r) => r.checkpointId === "cp-stream-intent").length);
-
-      if (!rows.length) {
-        wrap.innerHTML = `<div class="empty">目前沒有待批改作業，真是平靜的一天。</div>`;
-        return;
+        throw new Error("需要教師或管理員權限才能讀取待審核清單。");
       }
 
-      wrap.innerHTML = `
-        <div class="table-wrap">
-          <table class="admin-table">
-            <thead>
-              <tr>
-                <th>學生帳號（UID）</th>
-                <th>關卡</th>
-                <th>送出內容</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows
-                .map((r) => {
-                  const when = r.updatedAt?.toDate ? r.updatedAt.toDate().toLocaleString("zh-TW") : "";
-                  return `
-                <tr data-id="${escapeHtml(r.id)}">
-                  <td>${escapeHtml(r.uid)}<br/><small style="color:var(--text-muted)">${escapeHtml(when)}</small></td>
-                  <td>${escapeHtml(CP_TITLE[r.checkpointId] || r.checkpointId)}</td>
-                  <td><pre style="white-space:pre-wrap;margin:0;font-size:12px;max-height:160px;overflow:auto;font-family:inherit;">${escapeHtml(payloadText(r.payload))}</pre></td>
-                  <td>
-                    <button type="button" class="admin-btn primary" data-act="approve">批准通過</button>
-                    <button type="button" class="admin-btn danger" data-act="reject">退回重做</button>
-                  </td>
-                </tr>`;
-                })
-                .join("")}
-            </tbody>
-          </table>
-        </div>`;
+      const btn = document.getElementById("btn-load");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "讀取中…";
+      }
+      try {
+        if (!silent) setMsg("正在讀取待審核清單…");
+        const rows = await listPendingReviews();
+        listLoaded = true;
+        document.getElementById("stat-pending").textContent = String(rows.length);
+        document.getElementById("stat-credit").textContent = String(
+          rows.filter((r) => r.checkpointId === "cp-credit-calc").length
+        );
+        document.getElementById("stat-stream").textContent = String(
+          rows.filter((r) => r.checkpointId === "cp-stream-intent").length
+        );
 
-      wrap.querySelectorAll("button[data-act]").forEach((btn) => {
-        btn.onclick = async () => {
-          const id = btn.closest("tr").dataset.id;
-          const decision = btn.dataset.act === "approve" ? "approve" : "reject";
-          try {
-            await reviewProgress(
-              id,
-              user.uid,
-              decision,
-              decision === "approve" ? "已核准" : "請修正後重新送出"
-            );
-            setMsg(decision === "approve" ? "已批准通過。" : "已退回，請學生修正後重送。");
-            await load();
-          } catch (e) {
-            setMsg(e.message || String(e), true);
-          }
-        };
-      });
+        if (!rows.length) {
+          wrap.innerHTML = `<div class="empty">目前沒有待批改作業，真是平靜的一天。</div>`;
+          if (!silent) setMsg("讀取完成：目前沒有待批改作業。");
+          return;
+        }
+
+        wrap.innerHTML = `
+          <div class="table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th>學生帳號（UID）</th>
+                  <th>關卡</th>
+                  <th>送出內容</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows
+                  .map((r) => {
+                    const when = r.updatedAt?.toDate
+                      ? r.updatedAt.toDate().toLocaleString("zh-TW")
+                      : "";
+                    return `
+                  <tr data-id="${escapeHtml(r.id)}">
+                    <td>${escapeHtml(r.uid)}<br/><small style="color:var(--text-muted)">${escapeHtml(when)}</small></td>
+                    <td>${escapeHtml(CP_TITLE[r.checkpointId] || r.checkpointId)}</td>
+                    <td><pre style="white-space:pre-wrap;margin:0;font-size:12px;max-height:160px;overflow:auto;font-family:inherit;">${escapeHtml(payloadText(r.payload))}</pre></td>
+                    <td>
+                      <button type="button" class="admin-btn primary" data-act="approve">批准通過</button>
+                      <button type="button" class="admin-btn danger" data-act="reject">退回重做</button>
+                    </td>
+                  </tr>`;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>`;
+
+        wrap.querySelectorAll("button[data-act]").forEach((btnAct) => {
+          btnAct.onclick = async () => {
+            const id = btnAct.closest("tr").dataset.id;
+            const decision = btnAct.dataset.act === "approve" ? "approve" : "reject";
+            try {
+              await reviewProgress(
+                id,
+                user.uid,
+                decision,
+                decision === "approve" ? "已核准" : "請修正後重新送出"
+              );
+              setMsg(decision === "approve" ? "已批准通過。" : "已退回，請學生修正後重送。");
+              if (listLoaded) await load({ silent: true });
+            } catch (e) {
+              setMsg(e.message || String(e), true);
+            }
+          };
+        });
+        if (!silent) setMsg(`讀取完成：共 ${rows.length} 件待批改。`);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "讀取資料";
+        }
+      }
     }
 
-    document.getElementById("btn-refresh").onclick = () =>
-      load()
-        .then(() => setMsg("清單已更新。"))
-        .catch((e) => setMsg(e.message || String(e), true));
+    document.getElementById("btn-load").onclick = () =>
+      load().catch((e) => setMsg(e.message || String(e), true));
 
     if (isFirebaseConfigured()) {
       watchAuth(async (u) => {
         user = u;
         profile = null;
+        listLoaded = false;
         if (user) {
           try {
             profile = await ensureProfile(user);
-            setMsg(`已登入：${user.email}`);
-            await load();
+            document.getElementById("stat-role").textContent =
+              ROLE_ZH[profile?.role] || profile?.role || "—";
+            resetStats();
+            wrap.innerHTML = `<div class="empty">尚未讀取清單。請按右上角「讀取資料」。</div>`;
+            setMsg(
+              `已登入：${user.email}（${ROLE_ZH[profile?.role] || profile?.role || "未定"}）。請按「讀取資料」載入待審核清單。`
+            );
           } catch (e) {
-            setMsg(`登入後讀取資料失敗：${e.message || e}`, true);
+            setMsg(`登入後讀取身分失敗：${e.message || e}`, true);
           }
         } else {
+          document.getElementById("stat-role").textContent = "—";
+          resetStats();
           wrap.innerHTML = `<div class="empty">請先登入。</div>`;
         }
         renderAuth();

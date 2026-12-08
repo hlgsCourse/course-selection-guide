@@ -43,9 +43,9 @@
         <div class="panel-head">
           <div>
             <h2>名冊管理</h2>
-            <p>可依身分、屆別、班級分類，並分頁瀏覽；點圖示可帶入或刪除。</p>
+            <p>為節省讀取次數，登入後請按「讀取資料」再載入名冊；可依身分、屆別、班級分類瀏覽。</p>
           </div>
-          <button type="button" class="admin-btn ghost" id="btn-refresh">重新整理</button>
+          <button type="button" class="admin-btn primary" id="btn-load">讀取資料</button>
         </div>
         <div class="panel-body">
           <div class="toolbar">
@@ -71,7 +71,7 @@
           <div class="chip-bar" id="class-chips" aria-label="依班級快速分類"></div>
           <div class="pager" id="pager-top" hidden></div>
           <div class="table-wrap" id="table-wrap">
-            <div class="empty">登入管理員帳號後即可載入名冊。</div>
+            <div class="empty">登入後請按右上角「讀取資料」載入名冊。</div>
           </div>
           <div class="pager" id="pager-bottom" hidden></div>
         </div>
@@ -178,6 +178,7 @@
     let profile = null;
     let user = null;
     let roster = [];
+    let rosterLoaded = false;
     let currentPage = 1;
 
     const ROLE_ZH = { student: "學生", teacher: "教師", admin: "管理員" };
@@ -408,6 +409,15 @@
         return;
       }
 
+      if (!rosterLoaded) {
+        tableWrap.innerHTML = `<div class="empty">尚未讀取名冊。請按右上角「讀取資料」。</div>`;
+        document.getElementById("class-chips").innerHTML = "";
+        pagerTop.hidden = true;
+        pagerBottom.hidden = true;
+        updateStats([]);
+        return;
+      }
+
       fillFilterOptions();
       const chipRows = chipBaseRows();
       renderClassChips(chipRows);
@@ -520,7 +530,7 @@
             await requireAdmin();
             await deleteRosterEntry(email);
             setMsg("已刪除。");
-            await reload();
+            if (rosterLoaded) await reload({ silent: true });
           } catch (e) {
             setMsg(e.message || String(e), true);
           }
@@ -534,14 +544,32 @@
       }
     }
 
-    async function reload() {
+    async function reload(options = {}) {
+      const { silent = false } = options;
       if (profile?.role !== "admin") {
         roster = [];
+        rosterLoaded = false;
         renderTable();
-        return;
+        throw new Error("需要管理員權限才能讀取名冊。");
       }
-      roster = await listRoster();
-      renderTable();
+      const btn = document.getElementById("btn-load");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "讀取中…";
+      }
+      try {
+        if (!silent) setMsg("正在讀取名冊，請稍候…");
+        roster = await listRoster();
+        rosterLoaded = true;
+        currentPage = 1;
+        renderTable();
+        if (!silent) setMsg(`名冊讀取完成，共 ${roster.length} 筆。`);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "讀取資料";
+        }
+      }
     }
 
     function clearForm() {
@@ -556,10 +584,8 @@
       setMsg("表單已清空。");
     };
 
-    document.getElementById("btn-refresh").onclick = () =>
-      reload()
-        .then(() => setMsg("名冊已重新載入。"))
-        .catch((e) => setMsg(e.message || String(e), true));
+    document.getElementById("btn-load").onclick = () =>
+      reload().catch((e) => setMsg(e.message || String(e), true));
 
     function resetPageAndRender() {
       currentPage = 1;
@@ -591,7 +617,7 @@
           displayName: document.getElementById("displayName").value.trim(),
         });
         setMsg("已儲存這筆名冊。");
-        await reload();
+        if (rosterLoaded) await reload({ silent: true });
       } catch (e) {
         setMsg(e.message || String(e), true);
       }
@@ -677,8 +703,14 @@
           );
         }
 
-        setCsvMsg(`批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}。`);
-        await reload();
+        if (rosterLoaded) {
+          setCsvMsg(`批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}。`);
+          await reload({ silent: true });
+        } else {
+          setCsvMsg(
+            `批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}。若要在左側查看，請按「讀取資料」。`
+          );
+        }
       } catch (e) {
         console.error(e);
         setCsvMsg(e.message || String(e), true);
@@ -692,11 +724,15 @@
       watchAuth(async (u) => {
         user = u;
         profile = null;
+        roster = [];
+        rosterLoaded = false;
         if (user) {
           try {
             profile = await ensureProfile(user);
-            setMsg(`已登入：${user.email}（${ROLE_ZH[profile.role] || profile.role}）`);
-            await reload();
+            setMsg(
+              `已登入：${user.email}（${ROLE_ZH[profile.role] || profile.role}）。請按「讀取資料」載入名冊。`
+            );
+            renderTable();
           } catch (e) {
             console.error(e);
             setMsg(
@@ -705,9 +741,11 @@
             );
           }
         } else {
-          roster = [];
           updateStats([]);
           tableWrap.innerHTML = `<div class="empty">請先登入管理員帳號。</div>`;
+          document.getElementById("class-chips").innerHTML = "";
+          document.getElementById("pager-top").hidden = true;
+          document.getElementById("pager-bottom").hidden = true;
         }
         renderAuth();
       });
