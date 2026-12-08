@@ -141,6 +141,47 @@ body.admin-shell {
   line-height: 1.6;
 }
 
+.admin-action-bar {
+  border-top: 1px solid var(--border);
+  background: linear-gradient(90deg, #fff7ed 0%, #ffedd5 55%, #fed7aa 100%);
+}
+
+.admin-action-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.admin-action-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.admin-action-copy strong {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--accent);
+}
+
+.admin-action-copy span {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.admin-btn-load {
+  font-size: 14px;
+  padding: 11px 18px;
+  border-radius: 12px;
+  box-shadow: 0 8px 18px -10px rgba(154, 52, 18, 0.55);
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/portal.css" />
-  <link rel="stylesheet" href="css/admin.css" />
+  <link rel="stylesheet" href="css/portal.css?v=2" />
+  <link rel="stylesheet" href="css/admin.css?v=2" />
 </head>
 <body class="admin-shell">
   <header class="admin-top">
@@ -23,6 +23,15 @@
         <a href="index.html">回選課手冊</a>
       </nav>
       <div id="auth-bar" class="auth-slot"></div>
+    </div>
+    <div class="admin-action-bar">
+      <div class="admin-action-inner">
+        <div class="admin-action-copy">
+          <strong>被動載入資料</strong>
+          <span>為節省讀取流量，登入後請按右側按鈕再載入待審核清單。</span>
+        </div>
+        <button type="button" class="admin-btn primary admin-btn-load" id="btn-load">讀取資料</button>
+      </div>
     </div>
   </header>
 
@@ -42,12 +51,11 @@
       <div class="panel-head">
         <div>
           <h2>待審核清單</h2>
-          <p>為節省讀取次數，登入後請按「讀取資料」再載入；點「批准」通過，「退回」請學生修正。</p>
+          <p>點「批准」通過，「退回」請學生修正。清單請用頂部「讀取資料」載入。</p>
         </div>
-        <button type="button" class="admin-btn primary" id="btn-load">讀取資料</button>
       </div>
       <div class="panel-body">
-        <div id="table-wrap"><div class="empty">登入後請按右上角「讀取資料」載入待審核清單。</div></div>
+        <div id="table-wrap"><div class="empty">登入後請按頂部「讀取資料」載入待審核清單。</div></div>
         <div class="msg" id="msg" aria-live="polite"></div>
       </div>
     </section>
@@ -245,9 +253,9 @@
             document.getElementById("stat-role").textContent =
               ROLE_ZH[profile?.role] || profile?.role || "—";
             resetStats();
-            wrap.innerHTML = `<div class="empty">尚未讀取清單。請按右上角「讀取資料」。</div>`;
+            wrap.innerHTML = `<div class="empty">尚未讀取清單。請按頂部「讀取資料」。</div>`;
             setMsg(
-              `已登入：${user.email}（${ROLE_ZH[profile?.role] || profile?.role || "未定"}）。請按「讀取資料」載入待審核清單。`
+              `已登入：${user.email}（${ROLE_ZH[profile?.role] || profile?.role || "未定"}）。請按頂部「讀取資料」載入待審核清單。`
             );
           } catch (e) {
             setMsg(`登入後讀取身分失敗：${e.message || e}`, true);
