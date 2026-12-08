@@ -182,6 +182,66 @@ body.admin-shell {
   box-shadow: 0 8px 18px -10px rgba(154, 52, 18, 0.55);
 }
 
+.admin-status-bar {
+  border-top: 1px solid var(--border);
+  background: #ecfdf5;
+}
+
+.admin-status-bar.is-error {
+  background: #fef2f2;
+}
+
+.admin-status-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 10px 20px;
+}
+
+.admin-status-bar .msg {
+  margin: 0;
+  min-height: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.admin-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(12px);
+  z-index: 60;
+  max-width: min(520px, calc(100vw - 24px));
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #fffefb;
+  box-shadow: 0 16px 40px -18px rgba(41, 37, 36, 0.45);
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.45;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.admin-toast.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+.admin-toast.ok {
+  border-color: #86efac;
+  background: #ecfdf5;
+  color: var(--ok);
+}
+
+.admin-toast.err {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: var(--danger);
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

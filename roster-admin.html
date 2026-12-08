@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/portal.css?v=2" />
-  <link rel="stylesheet" href="css/admin.css?v=2" />
+  <link rel="stylesheet" href="css/admin.css?v=3" />
 </head>
 <body class="admin-shell">
   <header class="admin-top">
@@ -31,6 +31,11 @@
           <span>為節省讀取流量，登入後請按右側按鈕再載入名冊。</span>
         </div>
         <button type="button" class="admin-btn primary admin-btn-load" id="btn-load">讀取資料</button>
+      </div>
+    </div>
+    <div class="admin-status-bar" id="status-bar" hidden>
+      <div class="admin-status-inner">
+        <p class="msg" id="msg" role="status" aria-live="polite"></p>
       </div>
     </div>
   </header>
@@ -137,6 +142,7 @@
               <button type="button" class="admin-btn primary" id="btn-save">儲存這筆名冊</button>
               <button type="button" class="admin-btn ghost" id="btn-clear">清空表單</button>
             </div>
+            <div class="msg" id="form-msg" role="status" aria-live="polite"></div>
           </div>
         </section>
 
@@ -164,9 +170,9 @@
         </section>
       </aside>
     </div>
-
-    <div class="msg" id="msg" aria-live="polite"></div>
   </div>
+
+  <div class="admin-toast" id="toast" role="status" aria-live="polite"></div>
 
   <script type="module">
     import {
@@ -182,18 +188,42 @@
 
     const authBar = document.getElementById("auth-bar");
     const msg = document.getElementById("msg");
+    const statusBar = document.getElementById("status-bar");
+    const formMsg = document.getElementById("form-msg");
+    const toast = document.getElementById("toast");
     const tableWrap = document.getElementById("table-wrap");
     let profile = null;
     let user = null;
     let roster = [];
     let rosterLoaded = false;
     let currentPage = 1;
+    let toastTimer = null;
 
     const ROLE_ZH = { student: "學生", teacher: "教師", admin: "管理員" };
 
     function setMsg(t, err) {
-      msg.textContent = t || "";
-      msg.className = "msg " + (err ? "err" : "ok");
+      const text = t || "";
+      const kind = err ? "err" : "ok";
+      msg.textContent = text;
+      msg.className = "msg " + kind;
+      if (statusBar) {
+        statusBar.hidden = !text;
+        statusBar.classList.toggle("is-error", Boolean(err && text));
+      }
+      if (formMsg) {
+        formMsg.textContent = text;
+        formMsg.className = "msg " + kind;
+      }
+      if (toast) {
+        toast.textContent = text;
+        toast.className = "admin-toast " + kind + (text ? " is-visible" : "");
+        clearTimeout(toastTimer);
+        if (text) {
+          toastTimer = setTimeout(() => {
+            toast.classList.remove("is-visible");
+          }, err ? 7000 : 4200);
+        }
+      }
     }
 
     function escapeHtml(s) {
