@@ -408,10 +408,9 @@ table.admin-table tr:hover td {
   background: #fcfaf6;
 }
 
-table.admin-table.compact .col-person { width: 26%; }
-table.admin-table.compact .col-mail { width: 34%; }
-table.admin-table.compact .col-class { width: 24%; }
-table.admin-table.compact .col-act { width: 16%; }
+table.admin-table.compact .col-person { width: 42%; }
+table.admin-table.compact .col-class { width: 40%; }
+table.admin-table.compact .col-act { width: 18%; }
 
 .cell-stack {
   display: grid;
@@ -434,12 +433,42 @@ table.admin-table.compact .col-act { width: 16%; }
   overflow-wrap: anywhere;
 }
 
-.cell-stack .mail {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-  word-break: break-all;
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.name-row .primary {
+  min-width: 0;
+}
+
+.mail-icon-btn {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mail-icon-btn:hover {
+  border-color: var(--accent);
+  background: #fff7ed;
+}
+
+.mail-icon-btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 .act-stack {
