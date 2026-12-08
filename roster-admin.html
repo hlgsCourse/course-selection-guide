@@ -131,10 +131,14 @@
               身分請填：student（學生）、teacher（教師）、admin（管理員）
             </div>
             <div class="field">
-              <label for="csv">貼上 CSV 內容</label>
-              <textarea id="csv" placeholder="email,role,className,seatNo,cohort,studentNo,displayName&#10;s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明"></textarea>
+              <label for="csv">貼上 CSV 內容（請實際貼上，灰字只是範例）</label>
+              <textarea id="csv" placeholder="電子郵件,身分,班級,班號,入學屆別,學號,姓名&#10;s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明"></textarea>
             </div>
-            <button type="button" class="admin-btn primary" id="btn-csv">開始匯入</button>
+            <div class="toolbar">
+              <button type="button" class="admin-btn primary" id="btn-csv">開始匯入</button>
+              <button type="button" class="admin-btn ghost" id="btn-csv-sample">填入範例一筆</button>
+            </div>
+            <div class="msg" id="csv-msg" aria-live="polite"></div>
           </div>
         </section>
       </div>
@@ -353,28 +357,92 @@
       }
     };
 
+    const csvMsg = document.getElementById("csv-msg");
+    function setCsvMsg(t, err) {
+      csvMsg.textContent = t || "";
+      csvMsg.className = "msg " + (err ? "err" : "ok");
+      setMsg(t, err);
+      csvMsg.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function isHeaderLine(line) {
+      const head = line.split(/[,，\t]/)[0].trim().toLowerCase();
+      return ["email", "電子郵件", "信箱", "e-mail"].includes(head);
+    }
+
+    function parseCsvLine(line) {
+      // 支援英文逗號、中文逗號、Tab（Excel 常見）
+      const parts = line.split(/[,，\t]/).map((s) => s.trim().replace(/^"|"$/g, ""));
+      // 新格式 7 欄：email,role,className,seatNo,cohort,studentNo,displayName
+      if (parts.length >= 7) {
+        const [email, role, className, seatNo, cohort, studentNo, displayName] = parts;
+        return { email, role, className, seatNo, cohort, studentNo, displayName };
+      }
+      // 舊格式 6 欄（無班號）：email,role,className,cohort,studentNo,displayName
+      if (parts.length >= 6) {
+        const [email, role, className, cohort, studentNo, displayName] = parts;
+        return { email, role, className, seatNo: "", cohort, studentNo, displayName };
+      }
+      return null;
+    }
+
+    document.getElementById("btn-csv-sample").onclick = () => {
+      document.getElementById("csv").value =
+        "電子郵件,身分,班級,班號,入學屆別,學號,姓名\n" +
+        "s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明";
+      setCsvMsg("已填入範例，可直接按「開始匯入」測試（之後請改成真實資料）。");
+    };
+
     document.getElementById("btn-csv").onclick = async () => {
+      const btn = document.getElementById("btn-csv");
       try {
         await requireAdmin();
-        const lines = document
-          .getElementById("csv")
-          .value.split(/\r?\n/)
+        const raw = document.getElementById("csv").value || "";
+        const lines = raw
+          .split(/\r?\n/)
           .map((l) => l.trim())
           .filter(Boolean);
-        let n = 0;
-        for (const line of lines) {
-          if (line.toLowerCase().startsWith("email,")) continue;
-          const [email, role, className, seatNo, cohort, studentNo, displayName] = line
-            .split(",")
-            .map((s) => s.trim());
-          if (!email) continue;
-          await upsertRosterEntry({ email, role, className, seatNo, cohort, studentNo, displayName });
-          n += 1;
+        if (!lines.length) {
+          throw new Error("還沒有貼上任何 CSV 內容。灰字範例不會被匯入，請先貼上資料或按「填入範例一筆」。");
         }
-        setMsg(`批次匯入完成，共 ${n} 筆。`);
+
+        const dataLines = lines.filter((l) => !isHeaderLine(l));
+        if (!dataLines.length) {
+          throw new Error("只有標題列，沒有資料列。請至少加上一筆學生／教師資料。");
+        }
+
+        btn.disabled = true;
+        btn.textContent = "匯入中…";
+        setCsvMsg(`準備匯入 ${dataLines.length} 筆，請稍候…`);
+
+        let n = 0;
+        let skipped = 0;
+        for (const line of dataLines) {
+          const row = parseCsvLine(line);
+          if (!row?.email || !String(row.email).includes("@")) {
+            skipped += 1;
+            continue;
+          }
+          const role = ["student", "teacher", "admin"].includes(row.role) ? row.role : "student";
+          await upsertRosterEntry({ ...row, role });
+          n += 1;
+          if (n % 10 === 0) setCsvMsg(`已寫入 ${n} / ${dataLines.length} 筆…`);
+        }
+
+        if (n === 0) {
+          throw new Error(
+            `沒有成功匯入任何資料（略過 ${skipped} 行）。請確認每行有電子郵件，並用逗號分隔欄位。`
+          );
+        }
+
+        setCsvMsg(`批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}。`);
         await reload();
       } catch (e) {
-        setMsg(e.message || String(e), true);
+        console.error(e);
+        setCsvMsg(e.message || String(e), true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "開始匯入";
       }
     };
 
