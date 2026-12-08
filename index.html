@@ -966,7 +966,7 @@
     }
 
   </style>
-  <link rel="stylesheet" href="css/portal.css?v=4" />
+  <link rel="stylesheet" href="css/portal.css?v=5" />
 </head>
 <body id="top">
 
@@ -1007,15 +1007,31 @@
       </div>
     </div>
 
-    <!-- 檢核點／工作台：置頂並與風格選擇列區隔 -->
-    <div class="top-bar-portal">
+    <!-- 登入後才顯示：檢核／工作台／作業成績（可收合） -->
+    <div class="top-bar-portal" id="top-bar-portal" hidden>
       <div class="top-bar-portal-inner">
-        <section class="checkpoint-panel checkpoint-panel--top" id="checkpoint-panel" aria-label="選課輔導強制檢核點">
-          <h3>選課輔導強制檢核點</h3>
-          <p class="cp-lead">採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。</p>
-          <div class="cp-login-hint" id="cp-login-hint"></div>
-          <ul class="checkpoint-list" id="checkpoint-list"></ul>
-          <div class="cp-status-line" id="cp-status-line" aria-live="polite"></div>
+        <section class="checkpoint-panel checkpoint-panel--top" id="checkpoint-panel" aria-label="登入後工作區">
+          <div class="cp-panel-head">
+            <div class="cp-panel-titles">
+              <h3 id="cp-panel-title">選課輔導強制檢核點</h3>
+              <p class="cp-lead" id="cp-panel-lead">採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。</p>
+            </div>
+            <div class="cp-panel-tools">
+              <div class="cp-view-tabs" id="cp-view-tabs" hidden>
+                <button type="button" class="cp-tab active" data-view="tasks" id="tab-tasks">進行檢核</button>
+                <button type="button" class="cp-tab" data-view="grades" id="tab-grades">作業成績</button>
+              </div>
+              <button type="button" class="cp-collapse-btn" id="cp-collapse-btn" aria-expanded="true" aria-controls="cp-panel-body">
+                收合
+              </button>
+            </div>
+          </div>
+          <div class="cp-panel-body" id="cp-panel-body">
+            <div class="cp-login-hint" id="cp-login-hint" hidden></div>
+            <ul class="checkpoint-list" id="checkpoint-list"></ul>
+            <div class="grades-panel" id="grades-panel" hidden></div>
+            <div class="cp-status-line" id="cp-status-line" aria-live="polite"></div>
+          </div>
         </section>
       </div>
     </div>
@@ -2109,6 +2125,6 @@
       setTheme(urlTheme || saved || 'zine');
     })();
   </script>
-  <script type="module" src="js/portal.js?v=4"></script>
+  <script type="module" src="js/portal.js?v=5"></script>
 </body>
 </html>

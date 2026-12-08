@@ -44,6 +44,9 @@ function isStaffRole(role) {
 let currentUser = null;
 let currentProfile = null;
 let progressMap = {};
+let studentView = "tasks"; // tasks | grades
+let portalCollapsed = sessionStorage.getItem("cpPortalCollapsed") === "1";
+let portalUiBound = false;
 
 function $(id) {
   return document.getElementById(id);
@@ -54,6 +57,127 @@ function setStatus(msg, isError) {
   if (!el) return;
   el.textContent = msg || "";
   el.style.color = isError ? "#991b1b" : "";
+}
+
+function setPortalVisible(visible) {
+  const portal = $("top-bar-portal");
+  if (portal) portal.hidden = !visible;
+}
+
+function applyCollapseState() {
+  const panel = $("checkpoint-panel");
+  const btn = $("cp-collapse-btn");
+  if (!panel || !btn) return;
+  panel.classList.toggle("is-collapsed", portalCollapsed);
+  btn.setAttribute("aria-expanded", portalCollapsed ? "false" : "true");
+  btn.textContent = portalCollapsed ? "展開" : "收合";
+}
+
+function setStudentTabsVisible(visible) {
+  const tabs = $("cp-view-tabs");
+  if (tabs) tabs.hidden = !visible;
+}
+
+function syncStudentTabs() {
+  document.querySelectorAll(".cp-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === studentView);
+  });
+}
+
+function bindPortalUi() {
+  if (portalUiBound) return;
+  portalUiBound = true;
+  $("cp-collapse-btn")?.addEventListener("click", () => {
+    portalCollapsed = !portalCollapsed;
+    sessionStorage.setItem("cpPortalCollapsed", portalCollapsed ? "1" : "0");
+    applyCollapseState();
+  });
+  $("cp-view-tabs")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".cp-tab");
+    if (!btn) return;
+    studentView = btn.dataset.view === "grades" ? "grades" : "tasks";
+    syncStudentTabs();
+    renderCheckpoints();
+    if (portalCollapsed) {
+      portalCollapsed = false;
+      sessionStorage.setItem("cpPortalCollapsed", "0");
+      applyCollapseState();
+    }
+  });
+}
+
+function formatPayloadSummary(cp, data) {
+  const payload = data?.payload;
+  if (!payload) return "";
+  if (cp.id === "cp-radar-cohort") {
+    const note = String(payload.note || "");
+    const cohort = note.replace(/^cohort:/, "");
+    return cohort ? `已確認屆別：${cohort}` : "";
+  }
+  if (cp.id === "cp-credit-calc") {
+    return `班別樣態 ${payload.pattern || "—"}；部定 ${payload.moe ?? "—"}、校訂 ${payload.sch ?? "—"}、選修 ${payload.ele ?? "—"}`;
+  }
+  if (cp.id === "cp-stream-intent") {
+    const streamMap = { A: "自然組（班群 A）", B: "社會組（班群 B）", undecided: "尚在探索" };
+    const mathMap = { A: "數學 A", B: "數學 B", undecided: "尚未決定" };
+    return `選組：${streamMap[payload.stream] || payload.stream || "—"}；數學：${mathMap[payload.math] || payload.math || "—"}`;
+  }
+  if (cp.id === "cp-portfolio-quiz" && typeof data.score === "number") {
+    return `測驗得分：${data.score}/3`;
+  }
+  if (cp.id === "cp-consult-note" && payload.text) {
+    const text = String(payload.text);
+    return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  }
+  return "";
+}
+
+function renderGradesView() {
+  const host = $("grades-panel");
+  const list = $("checkpoint-list");
+  if (!host || !list) return;
+  list.hidden = true;
+  host.hidden = false;
+
+  const rows = CHECKPOINTS.map((cp) => {
+    const mine = progressMap[cp.id];
+    const status = mine?.status || "open";
+    const label = STATUS_LABEL[status] || STATUS_LABEL.open;
+    const summary = formatPayloadSummary(cp, mine);
+    const comment = mine?.reviewComment ? `老師回饋：${mine.reviewComment}` : "";
+    const scoreLine =
+      typeof mine?.score === "number" && cp.type === "quiz"
+        ? `成績：${mine.score}/3${mine.score >= 2 ? "（通過）" : "（未達標）"}`
+        : "";
+    return `
+      <article class="grade-card">
+        <div class="grade-card-head">
+          <strong>${cp.order}. ${escapeHtml(cp.title)}</strong>
+          <span class="cp-badge ${label.cls}">${label.text}</span>
+        </div>
+        <p class="grade-meta">${escapeHtml(cp.description)}</p>
+        ${scoreLine ? `<p class="grade-meta">${escapeHtml(scoreLine)}</p>` : ""}
+        ${summary ? `<p class="grade-meta">${escapeHtml(summary)}</p>` : ""}
+        ${comment ? `<p class="grade-meta">${escapeHtml(comment)}</p>` : ""}
+        ${!mine ? `<p class="grade-meta">尚未送出</p>` : ""}
+      </article>`;
+  }).join("");
+
+  const doneCount = CHECKPOINTS.filter((cp) => {
+    const s = progressMap[cp.id]?.status;
+    return s === "completed" || s === "approved";
+  }).length;
+
+  host.innerHTML = `
+    <div class="grade-card">
+      <div class="grade-card-head">
+        <strong>成績總覽</strong>
+        <span class="cp-badge ${doneCount === CHECKPOINTS.length ? "ok" : "wait"}">${doneCount} / ${CHECKPOINTS.length} 關已通過</span>
+      </div>
+      <p class="grade-meta">可查看各關狀態、測驗分數與老師批改回饋。需修正的項目請回到「進行檢核」重送。</p>
+    </div>
+    ${rows || `<div class="grade-empty">尚無成績資料。</div>`}
+  `;
 }
 
 function isPassed(status) {
@@ -128,48 +252,62 @@ function escapeHtml(s) {
 }
 
 function renderCheckpoints() {
+  bindPortalUi();
+  applyCollapseState();
+
   const list = $("checkpoint-list");
   const hint = $("cp-login-hint");
+  const grades = $("grades-panel");
+  const panelTitle = $("cp-panel-title");
+  const panelLead = $("cp-panel-lead");
   if (!list) return;
 
+  if (!currentUser) {
+    setPortalVisible(false);
+    setStudentTabsVisible(false);
+    list.innerHTML = "";
+    if (grades) {
+      grades.hidden = true;
+      grades.innerHTML = "";
+    }
+    if (hint) hint.hidden = true;
+    return;
+  }
+
+  setPortalVisible(true);
+
   if (!isFirebaseConfigured()) {
+    setStudentTabsVisible(false);
     if (hint) {
       hint.hidden = false;
       hint.textContent = "Firebase 尚未設定：複製 js/firebase-config.example.js 為 firebase-config.js 並填入專案金鑰。";
     }
+    list.hidden = false;
     list.innerHTML = "";
-    return;
-  }
-
-  if (!currentUser) {
-    if (hint) {
-      hint.hidden = false;
-      hint.textContent = "登入學校 Google 帳號後，即可依序完成強制檢核點；未登入仍可自由閱讀手冊內容。";
-    }
-    list.innerHTML = "";
+    if (grades) grades.hidden = true;
     return;
   }
 
   if (hint) hint.hidden = true;
 
-  const panelTitle = document.querySelector("#checkpoint-panel h3");
-  const panelLead = document.querySelector("#checkpoint-panel .cp-lead");
-
   if (currentProfile?.role === "pending") {
+    setStudentTabsVisible(false);
     if (panelTitle) panelTitle.textContent = "選課輔導強制檢核點";
     if (panelLead) {
-      panelLead.textContent =
-        "採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。";
+      panelLead.textContent = "你的帳號已登入，但尚未綁定名冊。";
     }
+    list.hidden = false;
+    if (grades) grades.hidden = true;
     list.innerHTML = `
       <li class="checkpoint-item">
         <div class="checkpoint-item-head"><strong>帳號待綁定名冊</strong><span class="cp-badge wait">待綁定</span></div>
-        <p>你的信箱尚未出現在 roster 名冊。請聯繫課諮／教務匯入後再重新登入。管理員可由右上角「名冊管理」匯入。</p>
+        <p>你的信箱尚未出現在 roster 名冊。請聯繫課諮／教務匯入後再重新整理。管理員可至「名冊管理」匯入。</p>
       </li>`;
     return;
   }
 
   if (isStaffRole(currentProfile?.role)) {
+    setStudentTabsVisible(false);
     const isAdmin = currentProfile.role === "admin";
     if (panelTitle) panelTitle.textContent = "教師／管理員工作台";
     if (panelLead) {
@@ -177,6 +315,8 @@ function renderCheckpoints() {
         ? "你目前以管理員身分登入。請由此進入作業批改或名冊管理後台。"
         : "你目前以教師身分登入。請由此進入作業批改後台，審核學生送出的檢核作業。";
     }
+    list.hidden = false;
+    if (grades) grades.hidden = true;
     list.innerHTML = `
       <li class="checkpoint-item staff-entry">
         <div class="checkpoint-item-head">
@@ -212,10 +352,26 @@ function renderCheckpoints() {
     return;
   }
 
+  // 學生
+  setStudentTabsVisible(true);
+  syncStudentTabs();
   if (panelTitle) panelTitle.textContent = "選課輔導強制檢核點";
   if (panelLead) {
     panelLead.textContent =
-      "採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。";
+      studentView === "grades"
+        ? "查看各關作業狀態、測驗分數與老師回饋。"
+        : "採「閱讀門檻＋作業送出」雙軌。完成前一關後才解鎖下一關；試算／選組意向需老師批改。";
+  }
+
+  if (studentView === "grades") {
+    renderGradesView();
+    return;
+  }
+
+  list.hidden = false;
+  if (grades) {
+    grades.hidden = true;
+    grades.innerHTML = "";
   }
 
   list.innerHTML = CHECKPOINTS.map((cp, index) => {
@@ -368,9 +524,9 @@ async function onLogout() {
     currentUser = null;
     currentProfile = null;
     progressMap = {};
+    studentView = "tasks";
     renderAuthBar();
     renderCheckpoints();
-    setStatus("已登出。");
   } catch (err) {
     setStatus(err.message || String(err), true);
   }
