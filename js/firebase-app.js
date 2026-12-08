@@ -76,7 +76,14 @@ export async function ensureProfile(user) {
   const email = normalizeEmail(user.email);
   const profileRef = doc(db, "profiles", user.uid);
   const existing = await getDoc(profileRef);
-  const roster = await findRosterByEmail(email);
+
+  // 名冊讀取失敗時仍建立／更新 pending profile，避免學生一登入就整頁錯誤
+  let roster = null;
+  try {
+    roster = await findRosterByEmail(email);
+  } catch (err) {
+    console.warn("roster lookup failed:", err?.code || err);
+  }
 
   let role = "pending";
   let className = "";
@@ -185,7 +192,12 @@ export function watchAuth(callback) {
 }
 
 export async function listProgressForUser(uid) {
-  const { db } = getFirebase();
+  const { db, auth } = getFirebase();
+  // 僅允許查自己的進度，符合 Firestore list 規則
+  const selfUid = auth.currentUser?.uid;
+  if (!selfUid || selfUid !== uid) {
+    throw new Error("只能讀取自己的檢核進度。");
+  }
   const q = query(collection(db, "progress"), where("uid", "==", uid));
   const snap = await getDocs(q);
   const map = {};

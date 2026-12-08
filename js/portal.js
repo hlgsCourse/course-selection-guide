@@ -7,6 +7,7 @@ import {
   signOutUser,
   ensureProfile,
   listProgressForUser,
+  isEmailDomainAllowed,
   completeReading,
   submitCreditAssignment,
   submitStreamIntent,
@@ -394,21 +395,59 @@ async function handleUser(user) {
     renderCheckpoints();
     return;
   }
-  try {
-    currentProfile = await ensureProfile(user);
-    progressMap = await listProgressForUser(user.uid);
+
+  if (!isEmailDomainAllowed(user.email)) {
+    try {
+      await signOutUser();
+    } catch (_) {
+      /* ignore */
+    }
+    currentUser = null;
+    currentProfile = null;
+    progressMap = {};
     renderAuthBar();
     renderCheckpoints();
-    setStatus(`已登入：${user.email}（${roleLabel(currentProfile.role)}）`);
+    setStatus(
+      `請使用學校 Google 帳號登入。目前帳號：${user.email}`,
+      true
+    );
+    return;
+  }
+
+  try {
+    currentProfile = await ensureProfile(user);
+    try {
+      progressMap = await listProgressForUser(user.uid);
+    } catch (progressErr) {
+      console.warn("listProgressForUser failed:", progressErr);
+      progressMap = {};
+    }
+    renderAuthBar();
+    renderCheckpoints();
+    if (currentProfile?.role === "pending") {
+      setStatus(
+        `已登入：${user.email}。此信箱尚未出現在名冊，請待課諮／教務匯入後再重新整理。`
+      );
+    } else {
+      setStatus(`已登入：${user.email}（${roleLabel(currentProfile.role)}）`);
+    }
   } catch (err) {
     console.error(err);
-    currentProfile = null;
+    currentProfile = {
+      role: "pending",
+      displayName: user.displayName || "",
+      email: user.email || "",
+      className: "",
+    };
     progressMap = {};
     // 仍顯示已登入帳號，避免又看起來像「跳回 Google 登入」
     renderAuthBar();
     renderCheckpoints();
+    const denied = err?.code === "permission-denied" || /permission-denied|insufficient permissions/i.test(String(err?.message || err));
     setStatus(
-      `Google 已登入（${user.email}），但讀寫 Firestore 失敗：${err.code || ""} ${err.message || err}。請確認 Firestore「規則」已發布。`,
+      denied
+        ? `已登入：${user.email}。目前無法讀寫檢核資料（權限不足）。若你是學生，請確認信箱已匯入名冊；管理員請至 Firebase Console 發布最新 Firestore 規則。`
+        : `Google 已登入（${user.email}），但讀寫資料失敗：${err.code || ""} ${err.message || err}`,
       true
     );
   }

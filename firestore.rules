@@ -5,6 +5,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function authEmail() {
+      return signedIn() && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
     function profileDoc() {
       return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
     }
@@ -30,38 +36,51 @@ service cloud.firestore {
     }
 
     match /roster/{email} {
-      // 登入後可比對自己的名冊；寫入僅 admin
-      allow read: if signedIn();
+      // 學生只能讀自己的名冊；教師／管理員可讀取與列出
+      allow get: if signedIn() && (email == authEmail() || isStaff());
+      allow list: if isStaff();
       allow write: if isAdmin();
     }
 
     match /profiles/{uid} {
       allow read: if isOwner(uid) || isStaff();
-      allow create: if isOwner(uid);
-      allow update: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == authEmail();
+      allow update: if isOwner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == authEmail();
+      allow update: if isAdmin();
       allow delete: if isAdmin();
     }
 
     match /progress/{id} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isStaff());
+      // 分開 get／list，避免學生查自己進度時因 OR + isStaff() 被整批拒絕
+      allow get: if signedIn() && (resource.data.uid == request.auth.uid || isStaff());
+      allow list: if signedIn() && resource.data.uid == request.auth.uid;
+      allow list: if isStaff();
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasAll(['uid', 'checkpointId', 'status']);
-      allow update: if signedIn() && (
-        (resource.data.uid == request.auth.uid
-          && request.resource.data.uid == resource.data.uid
-          && request.resource.data.checkpointId == resource.data.checkpointId)
-        || isStaff()
-      );
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.checkpointId == resource.data.checkpointId;
+      allow update: if isStaff();
       allow delete: if isAdmin();
     }
 
     match /comments/{id} {
-      allow read: if signedIn() && (
+      allow get: if signedIn() && (
         resource.data.authorId == request.auth.uid
         || resource.data.studentUid == request.auth.uid
         || isStaff()
       );
+      allow list: if signedIn() && (
+        resource.data.authorId == request.auth.uid
+        || resource.data.studentUid == request.auth.uid
+      );
+      allow list: if isStaff();
       allow create: if signedIn()
         && request.resource.data.authorId == request.auth.uid;
       allow update, delete: if isAdmin();

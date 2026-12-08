@@ -11,8 +11,12 @@ export const firebaseConfig = {
   measurementId: "G-B7CB5PVL5V",
 };
 
-/** 允許登入的 Google 信箱網域（小寫） */
-export const allowedEmailDomains = ["gms.hlgs.hlc.edu.tw", "hlgs.hlc.edu.tw"];
+/** 允許登入的 Google 信箱網域（小寫；含學生 stu 網域） */
+export const allowedEmailDomains = [
+  "gms.hlgs.hlc.edu.tw",
+  "stu.hlgs.hlc.edu.tw",
+  "hlgs.hlc.edu.tw",
+];
 
 /** 尚無名冊時可自動成為 admin 的 email */
 export const bootstrapAdminEmails = ["course@gms.hlgs.hlc.edu.tw"];

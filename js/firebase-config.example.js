@@ -14,7 +14,11 @@ export const firebaseConfig = {
 };
 
 /** 允許登入的 Google 信箱網域（小寫）。空陣列 = 不限制網域（僅開發用）。 */
-export const allowedEmailDomains = ["gms.hlgs.hlc.edu.tw", "hlgs.hlc.edu.tw"];
+export const allowedEmailDomains = [
+  "gms.hlgs.hlc.edu.tw",
+  "stu.hlgs.hlc.edu.tw",
+  "hlgs.hlc.edu.tw",
+];
 
 /**
  * 首次尚無名冊時，這些 email 可自動成為 admin（小寫）。
