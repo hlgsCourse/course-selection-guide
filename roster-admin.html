@@ -215,7 +215,13 @@
           </div>
         </span>
         <button type="button" class="admin-btn ghost" id="logout">登出</button>`;
-      document.getElementById("logout").onclick = () => signOutUser();
+      document.getElementById("logout").onclick = async () => {
+        try {
+          await signOutUser();
+        } finally {
+          location.replace("index.html");
+        }
+      };
     }
 
     function updateStats(rows) {
