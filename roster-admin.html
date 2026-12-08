@@ -43,23 +43,36 @@
         <div class="panel-head">
           <div>
             <h2>目前名冊</h2>
-            <p>可搜尋姓名、信箱、班級或學號；點「帶入」可修改後再儲存。</p>
+            <p>可依身分、屆別、班級分類，並分頁瀏覽；點「帶入」可修改後再儲存。</p>
           </div>
           <button type="button" class="admin-btn ghost" id="btn-refresh">重新整理</button>
         </div>
         <div class="panel-body">
           <div class="toolbar">
-            <input type="search" id="search" placeholder="搜尋姓名、信箱、班級、學號…" />
+            <input type="search" id="search" placeholder="搜尋姓名、信箱、班級、班號、學號…" />
             <select id="filter-role" aria-label="依身分篩選">
               <option value="">全部身分</option>
               <option value="student">學生</option>
               <option value="teacher">教師</option>
               <option value="admin">管理員</option>
             </select>
+            <select id="filter-cohort" aria-label="依入學屆別篩選">
+              <option value="">全部屆別</option>
+            </select>
+            <select id="filter-class" aria-label="依班級篩選">
+              <option value="">全部班級</option>
+            </select>
+            <select id="page-size" aria-label="每頁筆數">
+              <option value="20">每頁 20 筆</option>
+              <option value="50" selected>每頁 50 筆</option>
+              <option value="100">每頁 100 筆</option>
+            </select>
           </div>
+          <div class="chip-bar" id="class-chips" aria-label="依班級快速分類"></div>
           <div class="table-wrap" id="table-wrap">
             <div class="empty">登入管理員帳號後即可載入名冊。</div>
           </div>
+          <div class="pager" id="pager" hidden></div>
         </div>
       </section>
 
@@ -165,6 +178,7 @@
     let profile = null;
     let user = null;
     let roster = [];
+    let currentPage = 1;
 
     const ROLE_ZH = { student: "學生", teacher: "教師", admin: "管理員" };
 
@@ -210,11 +224,96 @@
       document.getElementById("stat-admin").textContent = String(rows.filter((r) => r.role === "admin").length);
     }
 
+    function uniqueSorted(values) {
+      return [...new Set(values.filter(Boolean).map((v) => String(v).trim()))].sort((a, b) =>
+        a.localeCompare(b, "zh-Hant", { numeric: true })
+      );
+    }
+
+    function fillFilterOptions() {
+      const cohortSel = document.getElementById("filter-cohort");
+      const classSel = document.getElementById("filter-class");
+      const prevCohort = cohortSel.value;
+      const prevClass = classSel.value;
+      const cohorts = uniqueSorted(roster.map((r) => r.cohort));
+      const classes = uniqueSorted(
+        roster
+          .filter((r) => !prevCohort || String(r.cohort || "") === prevCohort)
+          .map((r) => r.className)
+      );
+
+      cohortSel.innerHTML =
+        `<option value="">全部屆別</option>` +
+        cohorts.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)} 級</option>`).join("");
+      classSel.innerHTML =
+        `<option value="">全部班級</option>` +
+        classes.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+
+      if (cohorts.includes(prevCohort)) cohortSel.value = prevCohort;
+      if (classes.includes(prevClass)) classSel.value = prevClass;
+    }
+
+    function ensureClassFilterOption(value, label) {
+      const sel = document.getElementById("filter-class");
+      if (![...sel.options].some((o) => o.value === value)) {
+        sel.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`);
+      }
+    }
+
+    function renderClassChips(baseRows) {
+      const host = document.getElementById("class-chips");
+      const selectedClass = document.getElementById("filter-class").value;
+      const counts = new Map();
+      baseRows.forEach((r) => {
+        const key = String(r.className || "").trim() || "未填班級";
+        counts.set(key, (counts.get(key) || 0) + 1);
+      });
+      const keys = [...counts.keys()].sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
+      if (!keys.length) {
+        host.innerHTML = "";
+        return;
+      }
+
+      const chips = [
+        { value: "", label: "全部班級", count: baseRows.length },
+        ...keys.map((k) => ({
+          value: k === "未填班級" ? "__EMPTY__" : k,
+          label: k,
+          count: counts.get(k),
+        })),
+      ];
+
+      host.innerHTML = chips
+        .map((c) => {
+          const active = c.value === selectedClass || (c.value === "" && !selectedClass);
+          return `<button type="button" class="chip ${active ? "active" : ""}" data-class="${escapeHtml(c.value)}">${escapeHtml(c.label)} <span class="count">${c.count}</span></button>`;
+        })
+        .join("");
+
+      host.querySelectorAll(".chip").forEach((btn) => {
+        btn.onclick = () => {
+          const v = btn.getAttribute("data-class") || "";
+          if (v === "__EMPTY__") ensureClassFilterOption("__EMPTY__", "未填班級");
+          document.getElementById("filter-class").value = v;
+          currentPage = 1;
+          renderTable();
+        };
+      });
+    }
+
     function filteredRows() {
       const q = (document.getElementById("search").value || "").trim().toLowerCase();
       const role = document.getElementById("filter-role").value;
+      const cohort = document.getElementById("filter-cohort").value;
+      const className = document.getElementById("filter-class").value;
       return roster.filter((r) => {
         if (role && r.role !== role) return false;
+        if (cohort && String(r.cohort || "") !== cohort) return false;
+        if (className === "__EMPTY__") {
+          if (String(r.className || "").trim()) return false;
+        } else if (className && String(r.className || "") !== className) {
+          return false;
+        }
         if (!q) return true;
         const blob = [r.email, r.displayName, r.className, r.seatNo, r.cohort, r.studentNo, r.role]
           .join(" ")
@@ -223,18 +322,91 @@
       });
     }
 
+    /** 班級 chips 用的資料（不受班級篩選，但仍受身分／屆別／搜尋影響） */
+    function chipBaseRows() {
+      const q = (document.getElementById("search").value || "").trim().toLowerCase();
+      const role = document.getElementById("filter-role").value;
+      const cohort = document.getElementById("filter-cohort").value;
+      return roster.filter((r) => {
+        if (role && r.role !== role) return false;
+        if (cohort && String(r.cohort || "") !== cohort) return false;
+        if (!q) return true;
+        const blob = [r.email, r.displayName, r.className, r.seatNo, r.cohort, r.studentNo, r.role]
+          .join(" ")
+          .toLowerCase();
+        return blob.includes(q);
+      });
+    }
+
+    function renderPager(total, pageSize, page, pageCount) {
+      const pager = document.getElementById("pager");
+      if (total <= pageSize) {
+        pager.hidden = true;
+        pager.innerHTML = "";
+        return;
+      }
+      pager.hidden = false;
+      const start = (page - 1) * pageSize + 1;
+      const end = Math.min(total, page * pageSize);
+      const windowSize = 5;
+      let from = Math.max(1, page - Math.floor(windowSize / 2));
+      let to = Math.min(pageCount, from + windowSize - 1);
+      from = Math.max(1, to - windowSize + 1);
+      const nums = [];
+      for (let i = from; i <= to; i += 1) nums.push(i);
+
+      pager.innerHTML = `
+        <div>顯示第 ${start}–${end} 筆，共 ${total} 筆（第 ${page} / ${pageCount} 頁）</div>
+        <div class="pager-controls">
+          <button type="button" data-page="prev" ${page <= 1 ? "disabled" : ""}>上一頁</button>
+          ${nums
+            .map(
+              (n) =>
+                `<button type="button" data-page="${n}" class="${n === page ? "active" : ""}">${n}</button>`
+            )
+            .join("")}
+          <button type="button" data-page="next" ${page >= pageCount ? "disabled" : ""}>下一頁</button>
+        </div>`;
+
+      pager.querySelectorAll("button[data-page]").forEach((btn) => {
+        btn.onclick = () => {
+          const act = btn.getAttribute("data-page");
+          if (act === "prev") currentPage = Math.max(1, currentPage - 1);
+          else if (act === "next") currentPage = Math.min(pageCount, currentPage + 1);
+          else currentPage = Number(act) || 1;
+          renderTable();
+        };
+      });
+    }
+
     function renderTable() {
+      const pager = document.getElementById("pager");
       if (profile?.role !== "admin") {
         tableWrap.innerHTML = `<div class="empty">需要「管理員」身分才能查看與編輯名冊。</div>`;
+        document.getElementById("class-chips").innerHTML = "";
+        pager.hidden = true;
         updateStats([]);
         return;
       }
+
+      fillFilterOptions();
+      const chipRows = chipBaseRows();
+      renderClassChips(chipRows);
+
       const rows = filteredRows();
       updateStats(roster);
+      const pageSize = Number(document.getElementById("page-size").value) || 50;
+      const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+      if (currentPage > pageCount) currentPage = pageCount;
+      if (currentPage < 1) currentPage = 1;
+      const pageRows = rows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
       if (!rows.length) {
-        tableWrap.innerHTML = `<div class="empty">目前沒有符合條件的名冊資料。</div>`;
+        tableWrap.innerHTML = `<div class="empty">目前沒有符合條件的名冊資料。可調整上方篩選或搜尋。</div>`;
+        pager.hidden = true;
         return;
       }
+
       tableWrap.innerHTML = `
         <table class="admin-table">
           <thead>
@@ -250,7 +422,7 @@
             </tr>
           </thead>
           <tbody>
-            ${rows
+            ${pageRows
               .map(
                 (r) => `
               <tr>
@@ -270,6 +442,8 @@
               .join("")}
           </tbody>
         </table>`;
+
+      renderPager(rows.length, pageSize, currentPage, pageCount);
 
       tableWrap.querySelectorAll("button[data-act]").forEach((btn) => {
         btn.onclick = async () => {
@@ -333,8 +507,20 @@
         .then(() => setMsg("名冊已重新載入。"))
         .catch((e) => setMsg(e.message || String(e), true));
 
-    document.getElementById("search").oninput = renderTable;
-    document.getElementById("filter-role").onchange = renderTable;
+    function resetPageAndRender() {
+      currentPage = 1;
+      renderTable();
+    }
+
+    document.getElementById("search").oninput = resetPageAndRender;
+    document.getElementById("filter-role").onchange = resetPageAndRender;
+    document.getElementById("filter-cohort").onchange = () => {
+      // 換屆別時清掉班級，避免跨屆殘留
+      document.getElementById("filter-class").value = "";
+      resetPageAndRender();
+    };
+    document.getElementById("filter-class").onchange = resetPageAndRender;
+    document.getElementById("page-size").onchange = resetPageAndRender;
 
     document.getElementById("btn-save").onclick = async () => {
       try {
