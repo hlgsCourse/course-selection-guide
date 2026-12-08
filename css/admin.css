@@ -511,14 +511,48 @@ table.admin-table.compact .col-act { width: 16%; }
 }
 
 .act-stack {
-  display: grid;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   gap: 6px;
-  justify-items: start;
+  align-items: center;
+  justify-content: flex-start;
 }
 
-.act-stack .admin-btn {
-  padding: 5px 9px;
-  font-size: 12px;
+.icon-action-btn {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.icon-action-btn:hover {
+  border-color: var(--accent);
+  background: #fff7ed;
+}
+
+.icon-action-btn.danger {
+  color: var(--danger);
+}
+
+.icon-action-btn.danger:hover {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.icon-action-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 .role-pill {
