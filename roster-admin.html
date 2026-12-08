@@ -38,122 +38,124 @@
       <div class="stat-card"><div class="label">管理員</div><div class="value" id="stat-admin">—</div></div>
     </section>
 
-    <div class="admin-tools">
+    <div class="admin-layout">
       <section class="panel">
         <div class="panel-head">
           <div>
-            <h2>新增／修改單筆</h2>
-            <p>電子郵件為唯一鍵；同一信箱再儲存會覆蓋原資料。</p>
+            <h2>名冊管理</h2>
+            <p>可依身分、屆別、班級分類，並分頁瀏覽；點圖示可帶入或刪除。</p>
           </div>
+          <button type="button" class="admin-btn ghost" id="btn-refresh">重新整理</button>
         </div>
         <div class="panel-body">
-          <div class="hint-box">請使用學校 Google 信箱（例如 @gms.hlgs.hlc.edu.tw）。學生請填班級、班號與入學屆別；教師／管理員的班級、班號、入學屆別、學號通常可留空。</div>
-          <div class="field">
-            <label for="email">學校電子郵件（必填）</label>
-            <input id="email" type="email" placeholder="例：s1150101@gms.hlgs.hlc.edu.tw" autocomplete="off" />
-          </div>
-          <div class="field-row">
-            <div class="field">
-              <label for="displayName">姓名</label>
-              <input id="displayName" placeholder="例：王小明" />
-            </div>
-            <div class="field">
-              <label for="role">身分</label>
-              <select id="role">
-                <option value="student">學生</option>
-                <option value="teacher">教師</option>
-                <option value="admin">管理員</option>
-              </select>
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field">
-              <label for="className">班級</label>
-              <input id="className" placeholder="例：101" />
-            </div>
-            <div class="field">
-              <label for="seatNo">班號（學生座號）</label>
-              <input id="seatNo" placeholder="例：15" />
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field">
-              <label for="cohort">入學屆別</label>
-              <input id="cohort" placeholder="例：115" />
-            </div>
-            <div class="field">
-              <label for="studentNo">學號（教師／管理員可留空）</label>
-              <input id="studentNo" placeholder="例：1150101" />
-            </div>
-          </div>
           <div class="toolbar">
-            <button type="button" class="admin-btn primary" id="btn-save">儲存這筆名冊</button>
-            <button type="button" class="admin-btn ghost" id="btn-clear">清空表單</button>
+            <input type="search" id="search" placeholder="搜尋姓名、信箱、班級、班號、學號…" />
+            <select id="filter-role" aria-label="依身分篩選">
+              <option value="">全部身分</option>
+              <option value="student">學生</option>
+              <option value="teacher">教師</option>
+              <option value="admin">管理員</option>
+            </select>
+            <select id="filter-cohort" aria-label="依入學屆別篩選">
+              <option value="">全部屆別</option>
+            </select>
+            <select id="filter-class" aria-label="依班級篩選">
+              <option value="">全部班級</option>
+            </select>
+            <select id="page-size" aria-label="每頁筆數">
+              <option value="20">每頁 20 筆</option>
+              <option value="50" selected>每頁 50 筆</option>
+              <option value="100">每頁 100 筆</option>
+            </select>
           </div>
+          <div class="chip-bar" id="class-chips" aria-label="依班級快速分類"></div>
+          <div class="pager" id="pager-top" hidden></div>
+          <div class="table-wrap" id="table-wrap">
+            <div class="empty">登入管理員帳號後即可載入名冊。</div>
+          </div>
+          <div class="pager" id="pager-bottom" hidden></div>
         </div>
       </section>
 
-      <section class="panel">
-        <div class="panel-head">
-          <div>
-            <h2>批次匯入</h2>
-            <p>每行一筆，欄位以逗號分隔。第一行可保留標題列。</p>
+      <aside class="admin-side">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>新增／修改單筆</h2>
+              <p>電子郵件為唯一鍵；同一信箱再儲存會覆蓋原資料。</p>
+            </div>
           </div>
-        </div>
           <div class="panel-body">
-          <div class="hint-box">
-            欄位順序：電子郵件, 身分, 班級, 班號, 入學屆別, 學號, 姓名。身分填 <code>student</code>／<code>teacher</code>／<code>admin</code>；教師與管理員中間空欄請保留逗號。下方輸入框內有範例可參考。
+            <div class="hint-box">請使用學校 Google 信箱。學生請填班級、班號與入學屆別；教師／管理員其餘欄位通常可留空。</div>
+            <div class="field">
+              <label for="email">學校電子郵件（必填）</label>
+              <input id="email" type="email" placeholder="例：s1150101@gms.hlgs.hlc.edu.tw" autocomplete="off" />
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="displayName">姓名</label>
+                <input id="displayName" placeholder="例：王小明" />
+              </div>
+              <div class="field">
+                <label for="role">身分</label>
+                <select id="role">
+                  <option value="student">學生</option>
+                  <option value="teacher">教師</option>
+                  <option value="admin">管理員</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="className">班級</label>
+                <input id="className" placeholder="例：101" />
+              </div>
+              <div class="field">
+                <label for="seatNo">班號（學生座號）</label>
+                <input id="seatNo" placeholder="例：15" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="cohort">入學屆別</label>
+                <input id="cohort" placeholder="例：115" />
+              </div>
+              <div class="field">
+                <label for="studentNo">學號（教師／管理員可留空）</label>
+                <input id="studentNo" placeholder="例：1150101" />
+              </div>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="admin-btn primary" id="btn-save">儲存這筆名冊</button>
+              <button type="button" class="admin-btn ghost" id="btn-clear">清空表單</button>
+            </div>
           </div>
-          <div class="field">
-            <label for="csv">貼上 CSV 內容</label>
-            <textarea id="csv" placeholder="電子郵件,身分,班級,班號,入學屆別,學號,姓名&#10;s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明&#10;t001@gms.hlgs.hlc.edu.tw,teacher,,,,張老師&#10;course@gms.hlgs.hlc.edu.tw,admin,,,,課諮召集人"></textarea>
-          </div>
-          <div class="toolbar">
-            <button type="button" class="admin-btn primary" id="btn-csv">開始匯入</button>
-            <button type="button" class="admin-btn ghost" id="btn-csv-sample">填入範例</button>
-          </div>
-          <div class="msg" id="csv-msg" aria-live="polite"></div>
-        </div>
-      </section>
-    </div>
+        </section>
 
-    <section class="panel">
-      <div class="panel-head">
-        <div>
-          <h2>目前名冊</h2>
-          <p>可依身分、屆別、班級分類，並分頁瀏覽；點「帶入」可修改後再儲存。</p>
-        </div>
-        <button type="button" class="admin-btn ghost" id="btn-refresh">重新整理</button>
-      </div>
-      <div class="panel-body">
-        <div class="toolbar">
-          <input type="search" id="search" placeholder="搜尋姓名、信箱、班級、班號、學號…" />
-          <select id="filter-role" aria-label="依身分篩選">
-            <option value="">全部身分</option>
-            <option value="student">學生</option>
-            <option value="teacher">教師</option>
-            <option value="admin">管理員</option>
-          </select>
-          <select id="filter-cohort" aria-label="依入學屆別篩選">
-            <option value="">全部屆別</option>
-          </select>
-          <select id="filter-class" aria-label="依班級篩選">
-            <option value="">全部班級</option>
-          </select>
-          <select id="page-size" aria-label="每頁筆數">
-            <option value="20">每頁 20 筆</option>
-            <option value="50" selected>每頁 50 筆</option>
-            <option value="100">每頁 100 筆</option>
-          </select>
-        </div>
-        <div class="chip-bar" id="class-chips" aria-label="依班級快速分類"></div>
-        <div class="pager" id="pager-top" hidden></div>
-        <div class="table-wrap" id="table-wrap">
-          <div class="empty">登入管理員帳號後即可載入名冊。</div>
-        </div>
-        <div class="pager" id="pager-bottom" hidden></div>
-      </div>
-    </section>
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>批次匯入</h2>
+              <p>每行一筆，欄位以逗號分隔。第一行可保留標題列。</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="hint-box">
+              欄位順序：電子郵件, 身分, 班級, 班號, 入學屆別, 學號, 姓名。身分填 <code>student</code>／<code>teacher</code>／<code>admin</code>；教師與管理員中間空欄請保留逗號。下方輸入框內有範例可參考。
+            </div>
+            <div class="field">
+              <label for="csv">貼上 CSV 內容</label>
+              <textarea id="csv" placeholder="電子郵件,身分,班級,班號,入學屆別,學號,姓名&#10;s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明&#10;t001@gms.hlgs.hlc.edu.tw,teacher,,,,張老師&#10;course@gms.hlgs.hlc.edu.tw,admin,,,,課諮召集人"></textarea>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="admin-btn primary" id="btn-csv">開始匯入</button>
+              <button type="button" class="admin-btn ghost" id="btn-csv-sample">填入範例</button>
+            </div>
+            <div class="msg" id="csv-msg" aria-live="polite"></div>
+          </div>
+        </section>
+      </aside>
+    </div>
 
     <div class="msg" id="msg" aria-live="polite"></div>
   </div>

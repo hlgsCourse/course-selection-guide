@@ -211,18 +211,31 @@ body.admin-shell {
   align-items: start;
 }
 
-.admin-tools {
+.admin-layout {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr);
   gap: 18px;
   align-items: start;
 }
 
-.admin-tools .panel,
-.grid-2 > .panel,
-.grid-2 > div {
+.admin-side {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  align-self: start;
+}
+
+.admin-layout > .panel,
+.admin-side > .panel {
   align-self: start;
   height: auto;
+}
+
+@media (min-width: 901px) {
+  .admin-side {
+    position: sticky;
+    top: 72px;
+  }
 }
 
 .hint-box table {
@@ -606,7 +619,8 @@ table.admin-table.compact .col-act { width: 16%; }
 @media (max-width: 900px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2 { grid-template-columns: 1fr; }
-  .admin-tools { grid-template-columns: 1fr; }
+  .admin-layout { grid-template-columns: 1fr; }
+  .admin-side { position: static; }
 }
 
 @media (max-width: 560px) {
