@@ -80,6 +80,7 @@ export async function ensureProfile(user) {
 
   let role = "pending";
   let className = "";
+  let seatNo = "";
   let cohort = "";
   let studentNo = "";
   let displayName = user.displayName || "";
@@ -87,6 +88,7 @@ export async function ensureProfile(user) {
   if (roster) {
     role = roster.role || "student";
     className = roster.className || "";
+    seatNo = roster.seatNo || "";
     cohort = roster.cohort || "";
     studentNo = roster.studentNo || "";
     displayName = roster.displayName || displayName;
@@ -101,6 +103,7 @@ export async function ensureProfile(user) {
     photoURL: user.photoURL || "",
     role,
     className,
+    seatNo,
     cohort,
     studentNo,
     updatedAt: serverTimestamp(),
@@ -119,6 +122,7 @@ export async function ensureProfile(user) {
     if (roster) {
       patch.role = role;
       patch.className = className;
+      patch.seatNo = seatNo;
       patch.cohort = cohort;
       patch.studentNo = studentNo;
     }
@@ -292,6 +296,7 @@ export async function upsertRosterEntry(entry) {
       email: id,
       role: entry.role || "student",
       className: entry.className || "",
+      seatNo: entry.seatNo || "",
       cohort: entry.cohort || "",
       studentNo: entry.studentNo || "",
       displayName: entry.displayName || "",
@@ -306,7 +311,14 @@ export async function listRoster() {
   const snap = await getDocs(collection(db, "roster"));
   const rows = [];
   snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
-  rows.sort((a, b) => String(a.className || "").localeCompare(String(b.className || "")) || String(a.email).localeCompare(String(b.email)));
+  rows.sort((a, b) => {
+    const c = String(a.className || "").localeCompare(String(b.className || ""), "zh-Hant");
+    if (c !== 0) return c;
+    const sa = Number(a.seatNo) || String(a.seatNo || "");
+    const sb = Number(b.seatNo) || String(b.seatNo || "");
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    return String(a.email).localeCompare(String(b.email));
+  });
   return rows;
 }
 

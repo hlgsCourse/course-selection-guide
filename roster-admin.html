@@ -72,7 +72,7 @@
             </div>
           </div>
           <div class="panel-body">
-            <div class="hint-box">請使用學校 Google 信箱（例如 @gms.hlgs.hlc.edu.tw）。學生填班級與入學屆別，方便之後依班檢視進度。</div>
+            <div class="hint-box">請使用學校 Google 信箱（例如 @gms.hlgs.hlc.edu.tw）。學生請填班級、班號（座號）與入學屆別，方便之後依班排序與檢視進度；教師的班號可留空。</div>
             <div class="field">
               <label for="email">學校電子郵件（必填）</label>
               <input id="email" type="email" placeholder="例：s1150101@gms.hlgs.hlc.edu.tw" autocomplete="off" />
@@ -97,13 +97,19 @@
                 <input id="className" placeholder="例：101" />
               </div>
               <div class="field">
+                <label for="seatNo">班號（學生座號）</label>
+                <input id="seatNo" placeholder="例：15" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
                 <label for="cohort">入學屆別</label>
                 <input id="cohort" placeholder="例：115" />
               </div>
-            </div>
-            <div class="field">
-              <label for="studentNo">學號（教師可留空）</label>
-              <input id="studentNo" placeholder="例：1150101" />
+              <div class="field">
+                <label for="studentNo">學號（教師可留空）</label>
+                <input id="studentNo" placeholder="例：1150101" />
+              </div>
             </div>
             <div class="toolbar">
               <button type="button" class="admin-btn primary" id="btn-save">儲存這筆名冊</button>
@@ -121,12 +127,12 @@
           </div>
           <div class="panel-body">
             <div class="hint-box">
-              欄位順序：電子郵件, 身分, 班級, 入學屆別, 學號, 姓名<br />
+              欄位順序：電子郵件, 身分, 班級, 班號, 入學屆別, 學號, 姓名<br />
               身分請填：student（學生）、teacher（教師）、admin（管理員）
             </div>
             <div class="field">
               <label for="csv">貼上 CSV 內容</label>
-              <textarea id="csv" placeholder="email,role,className,cohort,studentNo,displayName&#10;s1150101@gms.hlgs.hlc.edu.tw,student,101,115,1150101,王小明"></textarea>
+              <textarea id="csv" placeholder="email,role,className,seatNo,cohort,studentNo,displayName&#10;s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明"></textarea>
             </div>
             <button type="button" class="admin-btn primary" id="btn-csv">開始匯入</button>
           </div>
@@ -206,7 +212,7 @@
       return roster.filter((r) => {
         if (role && r.role !== role) return false;
         if (!q) return true;
-        const blob = [r.email, r.displayName, r.className, r.cohort, r.studentNo, r.role]
+        const blob = [r.email, r.displayName, r.className, r.seatNo, r.cohort, r.studentNo, r.role]
           .join(" ")
           .toLowerCase();
         return blob.includes(q);
@@ -233,6 +239,7 @@
               <th>電子郵件</th>
               <th>身分</th>
               <th>班級</th>
+              <th>班號</th>
               <th>屆別</th>
               <th>學號</th>
               <th>操作</th>
@@ -247,6 +254,7 @@
                 <td>${escapeHtml(r.email)}</td>
                 <td><span class="role-pill ${escapeHtml(r.role || "")}">${escapeHtml(ROLE_ZH[r.role] || r.role || "—")}</span></td>
                 <td>${escapeHtml(r.className || "—")}</td>
+                <td>${escapeHtml(r.seatNo || "—")}</td>
                 <td>${escapeHtml(r.cohort || "—")}</td>
                 <td>${escapeHtml(r.studentNo || "—")}</td>
                 <td>
@@ -268,6 +276,7 @@
             document.getElementById("email").value = row.email || "";
             document.getElementById("role").value = row.role || "student";
             document.getElementById("className").value = row.className || "";
+            document.getElementById("seatNo").value = row.seatNo || "";
             document.getElementById("cohort").value = row.cohort || "";
             document.getElementById("studentNo").value = row.studentNo || "";
             document.getElementById("displayName").value = row.displayName || "";
@@ -304,7 +313,7 @@
     }
 
     function clearForm() {
-      ["email", "className", "cohort", "studentNo", "displayName"].forEach((id) => {
+      ["email", "className", "seatNo", "cohort", "studentNo", "displayName"].forEach((id) => {
         document.getElementById(id).value = "";
       });
       document.getElementById("role").value = "student";
@@ -332,6 +341,7 @@
           email,
           role: document.getElementById("role").value,
           className: document.getElementById("className").value.trim(),
+          seatNo: document.getElementById("seatNo").value.trim(),
           cohort: document.getElementById("cohort").value.trim(),
           studentNo: document.getElementById("studentNo").value.trim(),
           displayName: document.getElementById("displayName").value.trim(),
@@ -354,11 +364,11 @@
         let n = 0;
         for (const line of lines) {
           if (line.toLowerCase().startsWith("email,")) continue;
-          const [email, role, className, cohort, studentNo, displayName] = line
+          const [email, role, className, seatNo, cohort, studentNo, displayName] = line
             .split(",")
             .map((s) => s.trim());
           if (!email) continue;
-          await upsertRosterEntry({ email, role, className, cohort, studentNo, displayName });
+          await upsertRosterEntry({ email, role, className, seatNo, cohort, studentNo, displayName });
           n += 1;
         }
         setMsg(`批次匯入完成，共 ${n} 筆。`);

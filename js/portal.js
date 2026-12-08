@@ -95,7 +95,7 @@ function renderAuthBar() {
       ${photo ? `<img src="${photo}" alt="">` : ""}
       <div class="auth-user-meta">
         <strong>${escapeHtml(name)}</strong>
-        <span>${escapeHtml(role)} · ${escapeHtml(currentProfile?.className || "未分班")}</span>
+        <span>${escapeHtml(role)} · ${escapeHtml(currentProfile?.className || "未分班")}${currentProfile?.seatNo ? "／座號 " + escapeHtml(currentProfile.seatNo) : ""}</span>
       </div>
     </div>
     <button type="button" class="auth-btn" id="btn-google-logout">登出</button>
