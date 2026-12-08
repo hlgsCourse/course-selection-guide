@@ -14,6 +14,7 @@ import {
   getDoc,
   setDoc,
   updateDoc,
+  deleteDoc,
   serverTimestamp,
   collection,
   query,
@@ -298,6 +299,20 @@ export async function upsertRosterEntry(entry) {
     },
     { merge: true }
   );
+}
+
+export async function listRoster() {
+  const { db } = getFirebase();
+  const snap = await getDocs(collection(db, "roster"));
+  const rows = [];
+  snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
+  rows.sort((a, b) => String(a.className || "").localeCompare(String(b.className || "")) || String(a.email).localeCompare(String(b.email)));
+  return rows;
+}
+
+export async function deleteRosterEntry(email) {
+  const { db } = getFirebase();
+  await deleteDoc(doc(db, "roster", normalizeEmail(email)));
 }
 
 export { CHECKPOINTS };
