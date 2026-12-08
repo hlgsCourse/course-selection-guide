@@ -100,48 +100,17 @@
             <p>每行一筆，欄位以逗號分隔。第一行可保留標題列。</p>
           </div>
         </div>
-        <div class="panel-body">
+          <div class="panel-body">
           <div class="hint-box">
-            <strong>欄位順序（共 7 欄）：</strong>電子郵件, 身分, 班級, 班號, 入學屆別, 學號, 姓名<br />
-            身分請填英文代碼：<code>student</code>（學生）、<code>teacher</code>（教師）、<code>admin</code>（管理員）
-            <table>
-              <thead>
-                <tr>
-                  <th>身分</th>
-                  <th>必填</th>
-                  <th>可留空</th>
-                  <th>範例</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>學生 student</td>
-                  <td>電子郵件、身分、姓名；建議填班級、班號、屆別、學號</td>
-                  <td>—</td>
-                  <td><code>s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明</code></td>
-                </tr>
-                <tr>
-                  <td>教師 teacher</td>
-                  <td>電子郵件、身分、姓名</td>
-                  <td>班級、班號、入學屆別、學號（請留空，仍要保留逗號）</td>
-                  <td><code>t001@gms.hlgs.hlc.edu.tw,teacher,,,,教師甲</code></td>
-                </tr>
-                <tr>
-                  <td>管理員 admin</td>
-                  <td>電子郵件、身分、姓名</td>
-                  <td>班級、班號、入學屆別、學號（請留空，仍要保留逗號）</td>
-                  <td><code>course@gms.hlgs.hlc.edu.tw,admin,,,,課諮召集人</code></td>
-                </tr>
-              </tbody>
-            </table>
+            欄位順序：電子郵件, 身分, 班級, 班號, 入學屆別, 學號, 姓名。身分填 <code>student</code>／<code>teacher</code>／<code>admin</code>；教師與管理員中間空欄請保留逗號。下方輸入框內有範例可參考。
           </div>
           <div class="field">
-            <label for="csv">貼上 CSV 內容（請實際貼上，灰字只是範例）</label>
+            <label for="csv">貼上 CSV 內容</label>
             <textarea id="csv" placeholder="電子郵件,身分,班級,班號,入學屆別,學號,姓名&#10;s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明&#10;t001@gms.hlgs.hlc.edu.tw,teacher,,,,張老師&#10;course@gms.hlgs.hlc.edu.tw,admin,,,,課諮召集人"></textarea>
           </div>
           <div class="toolbar">
             <button type="button" class="admin-btn primary" id="btn-csv">開始匯入</button>
-            <button type="button" class="admin-btn ghost" id="btn-csv-sample">填入三種身分範例</button>
+            <button type="button" class="admin-btn ghost" id="btn-csv-sample">填入範例</button>
           </div>
           <div class="msg" id="csv-msg" aria-live="polite"></div>
         </div>
@@ -661,7 +630,7 @@
         "s1150101@gms.hlgs.hlc.edu.tw,student,101,15,115,1150101,王小明\n" +
         "t001@gms.hlgs.hlc.edu.tw,teacher,,,,張老師\n" +
         "course@gms.hlgs.hlc.edu.tw,admin,,,,課諮召集人";
-      setCsvMsg("已填入學生／教師／管理員三種範例。教師與管理員中間四個空欄請保留逗號。");
+      setCsvMsg("已填入範例，可直接修改後匯入。");
     };
 
     document.getElementById("btn-csv").onclick = async () => {
