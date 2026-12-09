@@ -19,6 +19,7 @@ import {
   collection,
   query,
   where,
+  limit,
   getDocs,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import {
@@ -323,9 +324,212 @@ export async function reviewProgress(progressId, reviewerUid, decision, comment)
   });
 }
 
-export async function upsertRosterEntry(entry) {
+/** roster 內的 O(1) meta 文件 id（沿用 roster 規則，避免新集合） */
+export const META_CLASS_ASSIGNMENTS = "_meta_class_assignments";
+export const META_STAFF_DIRECTORY = "_meta_staff_directory";
+export const META_CLASS_INDEX = "_meta_class_index";
+
+function isMetaRosterId(id) {
+  return String(id || "").startsWith("_meta_");
+}
+
+export async function getRosterEntry(email) {
+  const { db } = getFirebase();
+  const id = normalizeEmail(email);
+  if (!id) return null;
+  const snap = await getDoc(doc(db, "roster", id));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+async function getMetaDoc(metaId) {
+  const { db } = getFirebase();
+  const snap = await getDoc(doc(db, "roster", metaId));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+async function setMetaDoc(metaId, data) {
+  const { db } = getFirebase();
+  await setDoc(
+    doc(db, "roster", metaId),
+    {
+      ...data,
+      email: metaId,
+      role: "meta",
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
+/** 各班導師／課諮：單次 getDoc */
+export async function getClassAssignmentsMeta() {
+  const raw = await getMetaDoc(META_CLASS_ASSIGNMENTS);
+  const classes = raw?.classes && typeof raw.classes === "object" ? raw.classes : {};
+  return { raw, classes };
+}
+
+export async function saveClassAssignmentsMeta(classesMap) {
+  await setMetaDoc(META_CLASS_ASSIGNMENTS, {
+    classes: classesMap || {},
+  });
+}
+
+/** 教師／管理員目錄：單次 getDoc */
+export async function getStaffDirectoryMeta() {
+  const raw = await getMetaDoc(META_STAFF_DIRECTORY);
+  const staff = Array.isArray(raw?.staff) ? raw.staff : [];
+  return { raw, staff };
+}
+
+export async function saveStaffDirectoryMeta(staffList) {
+  const staff = (staffList || [])
+    .map((s) => ({
+      email: normalizeEmail(s.email),
+      displayName: String(s.displayName || "").trim(),
+      role: s.role === "admin" ? "admin" : "teacher",
+    }))
+    .filter((s) => s.email && !isMetaRosterId(s.email))
+    .sort((a, b) =>
+      String(a.displayName || a.email).localeCompare(String(b.displayName || b.email), "zh-Hant")
+    );
+  await setMetaDoc(META_STAFF_DIRECTORY, { staff });
+  return staff;
+}
+
+/** 班級代碼摘要：單次 getDoc */
+export async function getClassIndexMeta() {
+  const raw = await getMetaDoc(META_CLASS_INDEX);
+  const classes = Array.isArray(raw?.classes) ? raw.classes : [];
+  return { raw, classes };
+}
+
+export async function saveClassIndexMeta(classEntries) {
+  const classes = (classEntries || [])
+    .map((c) => ({
+      className: String(c.className || c || "").trim(),
+      studentCount: Number(c.studentCount) || 0,
+    }))
+    .filter((c) => /^\d{3}$/.test(c.className))
+    .sort((a, b) => a.className.localeCompare(b.className, "zh-Hant", { numeric: true }));
+  await setMetaDoc(META_CLASS_INDEX, { classes });
+  return classes;
+}
+
+/**
+ * 以「本次寫入的名冊列」合併更新 meta（不重掃全校）。
+ * 批次匯入結束時傳入本批列即可；不會用本批覆蓋掉其他既有教師／班級。
+ */
+export async function mergeRosterMetaFromRows(rows, { replaceStaff = false } = {}) {
+  const people = (rows || []).filter((r) => r?.email && !isMetaRosterId(r.email));
+
+  const fromBatch = people
+    .filter((r) => r.role === "teacher" || r.role === "admin")
+    .map((r) => ({
+      email: normalizeEmail(r.email),
+      displayName: r.displayName || "",
+      role: r.role === "admin" ? "admin" : "teacher",
+    }));
+
+  let staffMap;
+  if (replaceStaff) {
+    staffMap = new Map(fromBatch.map((s) => [s.email, s]));
+  } else {
+    const { staff } = await getStaffDirectoryMeta();
+    staffMap = new Map(staff.map((s) => [s.email, s]));
+    fromBatch.forEach((s) => {
+      staffMap.set(s.email, {
+        email: s.email,
+        displayName: s.displayName || staffMap.get(s.email)?.displayName || "",
+        role: s.role,
+      });
+    });
+    // 本批若把某人改成學生，自教師目錄移除
+    people
+      .filter((r) => r.role === "student")
+      .forEach((r) => staffMap.delete(normalizeEmail(r.email)));
+  }
+  await saveStaffDirectoryMeta([...staffMap.values()]);
+
+  const classNames = new Set();
+  people
+    .filter((r) => r.role === "student")
+    .forEach((r) => {
+      const cn = String(r.className || "").trim();
+      if (/^\d{3}$/.test(cn)) classNames.add(cn);
+    });
+
+  const { classes: index } = await getClassIndexMeta();
+  const indexMap = new Map(index.map((c) => [c.className, c]));
+  for (const cn of classNames) {
+    if (!indexMap.has(cn)) indexMap.set(cn, { className: cn, studentCount: 0 });
+  }
+  await saveClassIndexMeta([...indexMap.values()]);
+
+  const { classes } = await getClassAssignmentsMeta();
+  const next = { ...(classes || {}) };
+  for (const cn of classNames) {
+    if (!next[cn]) {
+      next[cn] = {
+        className: cn,
+        homeroomTeacherEmail: "",
+        homeroomTeacherName: "",
+        counselorTeacherEmail: "",
+        counselorTeacherName: "",
+      };
+    }
+  }
+  await saveClassAssignmentsMeta(next);
+  return { staffCount: staffMap.size, classCount: indexMap.size };
+}
+
+/** 單班學生：依 className 查詢，禁止為此改掃全校 */
+export async function listStudentsByClass(className, { max = 80 } = {}) {
+  const { db } = getFirebase();
+  const cn = String(className || "").trim();
+  if (!/^\d{3}$/.test(cn)) return [];
+  const q = query(collection(db, "roster"), where("className", "==", cn), limit(max));
+  const snap = await getDocs(q);
+  const rows = [];
+  snap.forEach((d) => {
+    if (isMetaRosterId(d.id)) return;
+    const data = d.data();
+    if (data.role && data.role !== "student") return;
+    rows.push({ id: d.id, ...data });
+  });
+  rows.sort((a, b) => {
+    const sa = Number(a.seatNo) || 0;
+    const sb = Number(b.seatNo) || 0;
+    if (sa !== sb) return sa - sb;
+    return String(a.displayName || "").localeCompare(String(b.displayName || ""), "zh-Hant");
+  });
+  return rows;
+}
+
+/** 某教師的個人課諮覆寫學生（非整班預設） */
+export async function listStudentsByCounselor(teacherEmail, { max = 100 } = {}) {
+  const { db } = getFirebase();
+  const email = normalizeEmail(teacherEmail);
+  if (!email) return [];
+  const q = query(
+    collection(db, "roster"),
+    where("counselorTeacherEmail", "==", email),
+    limit(max)
+  );
+  const snap = await getDocs(q);
+  const rows = [];
+  snap.forEach((d) => {
+    if (isMetaRosterId(d.id)) return;
+    rows.push({ id: d.id, ...d.data() });
+  });
+  return rows;
+}
+
+export async function upsertRosterEntry(entry, { touchMeta = true } = {}) {
   const { db } = getFirebase();
   const id = normalizeEmail(entry.email);
+  if (!id || isMetaRosterId(id)) {
+    throw new Error("無效的名冊電子郵件。");
+  }
   const body = {
     email: id,
     role: entry.role || "student",
@@ -341,6 +545,34 @@ export async function upsertRosterEntry(entry) {
     body.counselorTeacherEmail = normalizeEmail(entry.counselorTeacherEmail) || "";
   }
   await setDoc(doc(db, "roster", id), body, { merge: true });
+
+  if (touchMeta) {
+    // 單筆儲存：輕量更新目錄／班級索引（各 1 讀 + 1 寫），避免之後為了下拉而掃全校
+    if (body.role === "teacher" || body.role === "admin") {
+      const { staff } = await getStaffDirectoryMeta();
+      const next = staff.filter((s) => s.email !== id);
+      next.push({ email: id, displayName: body.displayName, role: body.role });
+      await saveStaffDirectoryMeta(next);
+    }
+    if (body.role === "student" && /^\d{3}$/.test(body.className)) {
+      const { classes: assign } = await getClassAssignmentsMeta();
+      if (!assign[body.className]) {
+        assign[body.className] = {
+          className: body.className,
+          homeroomTeacherEmail: "",
+          homeroomTeacherName: "",
+          counselorTeacherEmail: "",
+          counselorTeacherName: "",
+        };
+        await saveClassAssignmentsMeta(assign);
+      }
+      const { classes: index } = await getClassIndexMeta();
+      if (!index.some((c) => c.className === body.className)) {
+        index.push({ className: body.className, studentCount: 0 });
+        await saveClassIndexMeta(index);
+      }
+    }
+  }
 }
 
 /** 只寫入個人課程諮詢教師，不改動其他名冊欄位 */
@@ -365,11 +597,21 @@ export async function patchRosterCounselor(
   );
 }
 
+/**
+ * @deprecated 全集合讀取，極度耗用免費額度。新程式碼禁止呼叫；見 AGENTS.md。
+ * 僅供名冊管理頁在使用者明確按下「讀取資料」時暫時使用。
+ */
 export async function listRoster() {
+  console.warn(
+    "[quota] listRoster() 會讀取整份 roster，請改用 meta／依班查詢（見 AGENTS.md）。"
+  );
   const { db } = getFirebase();
   const snap = await getDocs(collection(db, "roster"));
   const rows = [];
-  snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
+  snap.forEach((d) => {
+    if (isMetaRosterId(d.id)) return;
+    rows.push({ id: d.id, ...d.data() });
+  });
   rows.sort((a, b) => {
     const c = String(a.className || "").localeCompare(String(b.className || ""), "zh-Hant");
     if (c !== 0) return c;
@@ -383,7 +625,12 @@ export async function listRoster() {
 
 export async function deleteRosterEntry(email) {
   const { db } = getFirebase();
-  await deleteDoc(doc(db, "roster", normalizeEmail(email)));
+  const id = normalizeEmail(email);
+  if (!id || isMetaRosterId(id)) return;
+  await deleteDoc(doc(db, "roster", id));
+  const { staff } = await getStaffDirectoryMeta();
+  const next = staff.filter((s) => s.email !== id);
+  if (next.length !== staff.length) await saveStaffDirectoryMeta(next);
 }
 
 function normalizeClassList(values) {
@@ -396,13 +643,28 @@ function normalizeClassList(values) {
   ].sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
 }
 
-/**
- * 由名冊推導各班導師／課諮（寫在學生與教師 roster 欄位，不依賴 classes 集合）。
- * 可傳入已載入的 rosterRows，避免重複讀取。
- */
-export function buildClassAssignmentsFromRoster(rosterRows) {
-  const byClass = new Map();
+/** 將 meta.classes map 轉成陣列列 */
+export function classAssignmentsToRows(classesMap) {
+  return Object.keys(classesMap || {})
+    .filter((cn) => /^\d{3}$/.test(cn))
+    .sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }))
+    .map((cn) => {
+      const row = classesMap[cn] || {};
+      return {
+        id: cn,
+        className: cn,
+        homeroomTeacherEmail: normalizeEmail(row.homeroomTeacherEmail) || "",
+        homeroomTeacherName: String(row.homeroomTeacherName || "").trim(),
+        counselorTeacherEmail: normalizeEmail(row.counselorTeacherEmail) || "",
+        counselorTeacherName: String(row.counselorTeacherName || "").trim(),
+      };
+    });
+}
 
+/** @deprecated 請改用 getClassAssignmentsMeta + classAssignmentsToRows */
+export function buildClassAssignmentsFromRoster(rosterRows) {
+  console.warn("[quota] buildClassAssignmentsFromRoster 為遺留路徑，請改讀 meta。");
+  const byClass = new Map();
   (rosterRows || [])
     .filter((r) => r.role === "teacher" || r.role === "admin")
     .forEach((t) => {
@@ -421,33 +683,14 @@ export function buildClassAssignmentsFromRoster(rosterRows) {
         byClass.set(cn, row);
       });
     });
-
-  // 學生身上的整班欄位作為補強（教師陣列缺漏時仍能顯示）
-  (rosterRows || [])
-    .filter((r) => r.role === "student" && /^\d{3}$/.test(String(r.className || "").trim()))
-    .forEach((s) => {
-      const cn = String(s.className).trim();
-      const row = byClass.get(cn) || { id: cn, className: cn };
-      if (!row.homeroomTeacherEmail && s.homeroomTeacherEmail) {
-        row.homeroomTeacherEmail = normalizeEmail(s.homeroomTeacherEmail);
-        row.homeroomTeacherName = String(s.homeroomTeacherName || "").trim();
-      }
-      if (!row.counselorTeacherEmail && s.classCounselorTeacherEmail) {
-        row.counselorTeacherEmail = normalizeEmail(s.classCounselorTeacherEmail);
-        row.counselorTeacherName = String(s.classCounselorTeacherName || "").trim();
-      }
-      byClass.set(cn, row);
-    });
-
   return [...byClass.values()].sort((a, b) =>
     String(a.className).localeCompare(String(b.className), "zh-Hant", { numeric: true })
   );
 }
 
-/** 班級層級指派列表（僅讀 roster，相容現行 Firestore 規則） */
-export async function listClassAssignments(rosterRows = null) {
-  const rows = rosterRows || (await listRoster());
-  return buildClassAssignmentsFromRoster(rows);
+export async function listClassAssignments() {
+  const { classes } = await getClassAssignmentsMeta();
+  return classAssignmentsToRows(classes);
 }
 
 async function patchTeacherClassLists(teacherEmail, lists) {
@@ -480,16 +723,16 @@ async function patchStudentClassDefaults(studentEmail, fields) {
 }
 
 /**
- * 整班指定導師／課諮：更新教師的班級清單，並同步寫入該班學生的整班預設欄位。
+ * 整班指定：1 次讀 meta + 更新 meta + 只讀寫該班學生與相關教師（不掃全校）。
  */
-export async function upsertClassAssignment(entry, { rosterRows = null } = {}) {
+export async function upsertClassAssignment(entry) {
   const className = String(entry.className || "").trim();
   if (!/^\d{3}$/.test(className)) {
     throw new Error("班級代碼須為三碼數字（例：101）。");
   }
 
-  const rows = rosterRows || (await listRoster());
-  const current = buildClassAssignmentsFromRoster(rows).find((r) => r.className === className) || {};
+  const { classes } = await getClassAssignmentsMeta();
+  const current = classes[className] || {};
 
   const nextHomeroom = Object.prototype.hasOwnProperty.call(entry, "homeroomTeacherEmail")
     ? normalizeEmail(entry.homeroomTeacherEmail) || ""
@@ -509,45 +752,45 @@ export async function upsertClassAssignment(entry, { rosterRows = null } = {}) {
       : ""
     : String(current.counselorTeacherName || "").trim();
 
-  const staff = rows.filter((r) => r.role === "teacher" || r.role === "admin");
+  const prevHomeroom = normalizeEmail(current.homeroomTeacherEmail) || "";
+  const prevCounselor = normalizeEmail(current.counselorTeacherEmail) || "";
 
-  // 重建每位教師的班級清單（同一班只保留一位導師／課諮）
-  for (const t of staff) {
-    const email = normalizeEmail(t.email);
-    let homeroomClasses = normalizeClassList(t.homeroomClasses).filter((c) => c !== className);
-    let counselorClasses = normalizeClassList(t.counselorClasses).filter((c) => c !== className);
-    if (nextHomeroom && email === nextHomeroom) homeroomClasses.push(className);
-    if (nextCounselor && email === nextCounselor) counselorClasses.push(className);
+  // 只更新受影響的教師文件（最多約 4 次 get + set），不掃全校教師
+  const touchTeacher = async (email, { addHomeroom, removeHomeroom, addCounselor, removeCounselor }) => {
+    if (!email) return;
+    const t = await getRosterEntry(email);
+    let homeroomClasses = normalizeClassList(t?.homeroomClasses);
+    let counselorClasses = normalizeClassList(t?.counselorClasses);
+    if (removeHomeroom) homeroomClasses = homeroomClasses.filter((c) => c !== className);
+    if (removeCounselor) counselorClasses = counselorClasses.filter((c) => c !== className);
+    if (addHomeroom) homeroomClasses = normalizeClassList([...homeroomClasses, className]);
+    if (addCounselor) counselorClasses = normalizeClassList([...counselorClasses, className]);
+    await patchTeacherClassLists(email, { homeroomClasses, counselorClasses });
+  };
 
-    const beforeH = normalizeClassList(t.homeroomClasses).join(",");
-    const beforeC = normalizeClassList(t.counselorClasses).join(",");
-    const afterH = normalizeClassList(homeroomClasses).join(",");
-    const afterC = normalizeClassList(counselorClasses).join(",");
-    if (beforeH !== afterH || beforeC !== afterC) {
-      await patchTeacherClassLists(email, {
-        homeroomClasses,
-        counselorClasses,
-      });
-    }
+  if (prevHomeroom && prevHomeroom !== nextHomeroom) {
+    await touchTeacher(prevHomeroom, { removeHomeroom: true });
+  }
+  if (nextHomeroom && prevHomeroom !== nextHomeroom) {
+    await touchTeacher(nextHomeroom, { addHomeroom: true });
+  }
+  if (prevCounselor && prevCounselor !== nextCounselor) {
+    await touchTeacher(prevCounselor, { removeCounselor: true });
+  }
+  if (nextCounselor && prevCounselor !== nextCounselor) {
+    await touchTeacher(nextCounselor, { addCounselor: true });
   }
 
-  // 若指定的教師尚不在名冊（少見），仍寫入其班級清單
-  const staffEmails = new Set(staff.map((t) => normalizeEmail(t.email)));
-  if (nextHomeroom && !staffEmails.has(nextHomeroom)) {
-    await patchTeacherClassLists(nextHomeroom, {
-      homeroomClasses: [className],
-      counselorClasses: [],
-    });
-  }
-  if (nextCounselor && !staffEmails.has(nextCounselor) && nextCounselor !== nextHomeroom) {
-    await patchTeacherClassLists(nextCounselor, {
-      counselorClasses: [className],
-    });
-  }
+  classes[className] = {
+    className,
+    homeroomTeacherEmail: nextHomeroom,
+    homeroomTeacherName: nextHomeroomName,
+    counselorTeacherEmail: nextCounselor,
+    counselorTeacherName: nextCounselorName,
+  };
+  await saveClassAssignmentsMeta(classes);
 
-  const students = rows.filter(
-    (r) => r.role === "student" && String(r.className || "").trim() === className
-  );
+  const students = await listStudentsByClass(className);
   for (const s of students) {
     await patchStudentClassDefaults(s.email, {
       homeroomTeacherEmail: nextHomeroom,
@@ -557,26 +800,17 @@ export async function upsertClassAssignment(entry, { rosterRows = null } = {}) {
     });
   }
 
-  return {
-    className,
-    homeroomTeacherEmail: nextHomeroom,
-    homeroomTeacherName: nextHomeroomName,
-    counselorTeacherEmail: nextCounselor,
-    counselorTeacherName: nextCounselorName,
-  };
+  return classes[className];
 }
 
-export async function deleteClassAssignment(className, options = {}) {
-  await upsertClassAssignment(
-    {
-      className,
-      homeroomTeacherEmail: "",
-      homeroomTeacherName: "",
-      counselorTeacherEmail: "",
-      counselorTeacherName: "",
-    },
-    options
-  );
+export async function deleteClassAssignment(className) {
+  return upsertClassAssignment({
+    className,
+    homeroomTeacherEmail: "",
+    homeroomTeacherName: "",
+    counselorTeacherEmail: "",
+    counselorTeacherName: "",
+  });
 }
 
 /** 單一學生指定／清除課程諮詢教師 */
@@ -593,36 +827,35 @@ export async function setStudentCounselor(
 }
 
 /**
- * 將整班學生的個人課諮指定設為同一位教師。
- * overwriteIndividual=false 時，僅填補尚未個人指定的學生。
+ * 將整班學生的個人課諮指定設為同一位教師（只 query 該班）。
  */
 export async function assignCounselorToClassStudents(
   className,
   counselorTeacherEmail,
-  { overwriteIndividual = true, rosterRows = null, counselorTeacherName = "" } = {}
+  { overwriteIndividual = true, students = null, counselorTeacherName = "" } = {}
 ) {
-  const rows = rosterRows || (await listRoster());
   const targetClass = String(className || "").trim();
   const counselor = normalizeEmail(counselorTeacherEmail) || "";
-  const students = rows.filter(
-    (r) => r.role === "student" && String(r.className || "").trim() === targetClass
-  );
+  const list = students || (await listStudentsByClass(targetClass));
   let updated = 0;
   let skipped = 0;
-  for (const s of students) {
+  for (const s of list) {
     const existing = normalizeEmail(s.counselorTeacherEmail);
     if (!overwriteIndividual && existing) {
       skipped += 1;
       continue;
     }
-    if (existing === counselor && String(s.counselorTeacherName || "") === String(counselorTeacherName || "")) {
+    if (
+      existing === counselor &&
+      String(s.counselorTeacherName || "") === String(counselorTeacherName || "")
+    ) {
       skipped += 1;
       continue;
     }
     await setStudentCounselor(s.email, counselor, counselorTeacherName);
     updated += 1;
   }
-  return { total: students.length, updated, skipped };
+  return { total: list.length, updated, skipped };
 }
 
 export function classAssignmentMap(classRows) {
@@ -634,19 +867,17 @@ export function classAssignmentMap(classRows) {
   return map;
 }
 
-export function teacherDirectory(rosterRows) {
+export function teacherDirectory(staffList) {
   const map = new Map();
-  (rosterRows || [])
-    .filter((r) => r.role === "teacher" || r.role === "admin")
-    .forEach((r) => {
-      const email = normalizeEmail(r.email);
-      if (!email) return;
-      map.set(email, {
-        email,
-        displayName: r.displayName || email,
-        role: r.role,
-      });
+  (staffList || []).forEach((r) => {
+    const email = normalizeEmail(r.email);
+    if (!email) return;
+    map.set(email, {
+      email,
+      displayName: r.displayName || email,
+      role: r.role || "teacher",
     });
+  });
   return map;
 }
 
@@ -680,15 +911,83 @@ export function resolveStudentTeachers(student, classMap) {
   };
 }
 
-/** 由名冊推導單一班級指派（不再讀 classes 集合） */
-export async function getClassAssignment(className, rosterRows = null) {
+export async function getClassAssignment(className) {
   const id = String(className || "").trim();
   if (!id) return null;
-  const rows = buildClassAssignmentsFromRoster(rosterRows || (await listRoster()));
-  return rows.find((r) => r.className === id) || null;
+  const { classes } = await getClassAssignmentsMeta();
+  if (!classes[id]) return null;
+  return classAssignmentsToRows({ [id]: classes[id] })[0];
 }
 
-/** 依教師信箱彙整導師班級、責任班級、責任學生 */
+/**
+ * 教師責任彙整：只靠 meta + 該教師文件 + 個人覆寫 query（不掃全校）。
+ */
+export async function loadTeacherCharge(teacherEmail) {
+  const email = normalizeEmail(teacherEmail);
+  const [{ classes }, teacher, personalStudents] = await Promise.all([
+    getClassAssignmentsMeta(),
+    getRosterEntry(email),
+    listStudentsByCounselor(email),
+  ]);
+  const rows = classAssignmentsToRows(classes);
+  const homeroomClasses = rows
+    .filter((c) => normalizeEmail(c.homeroomTeacherEmail) === email)
+    .map((c) => c.className);
+  const counselorClasses = rows
+    .filter((c) => normalizeEmail(c.counselorTeacherEmail) === email)
+    .map((c) => c.className);
+
+  const classMap = classAssignmentMap(rows);
+  const counselorStudents = [];
+  const seen = new Set();
+
+  // 整班預設責任班：逐班 query（班級數通常很少）
+  for (const cn of counselorClasses) {
+    const students = await listStudentsByClass(cn);
+    students.forEach((s) => {
+      const resolved = resolveStudentTeachers(s, classMap);
+      if (resolved.counselorTeacherEmail !== email) return;
+      const key = normalizeEmail(s.email);
+      if (seen.has(key)) return;
+      seen.add(key);
+      counselorStudents.push({
+        email: key,
+        displayName: s.displayName || s.email,
+        className: resolved.className,
+        seatNo: s.seatNo || "",
+        source: resolved.counselorSource,
+      });
+    });
+  }
+
+  personalStudents.forEach((s) => {
+    const key = normalizeEmail(s.email);
+    if (seen.has(key)) return;
+    seen.add(key);
+    counselorStudents.push({
+      email: key,
+      displayName: s.displayName || s.email,
+      className: String(s.className || "").trim(),
+      seatNo: s.seatNo || "",
+      source: "student",
+    });
+  });
+
+  counselorStudents.sort((a, b) => {
+    const c = String(a.className).localeCompare(String(b.className), "zh-Hant", { numeric: true });
+    if (c !== 0) return c;
+    return String(a.displayName).localeCompare(String(b.displayName), "zh-Hant");
+  });
+
+  return {
+    teacher,
+    homeroomClasses,
+    counselorClasses,
+    counselorStudents,
+  };
+}
+
+/** @deprecated 請改用 loadTeacherCharge */
 export function resolveTeacherCharge(teacherEmail, rosterRows, classRows) {
   const email = normalizeEmail(teacherEmail);
   const classMap = classAssignmentMap(classRows);
@@ -714,13 +1013,6 @@ export function resolveTeacherCharge(teacherEmail, rosterRows, classRows) {
         source: resolved.counselorSource,
       });
     });
-  homeroomClasses.sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
-  counselorClasses.sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
-  counselorStudents.sort((a, b) => {
-    const c = String(a.className).localeCompare(String(b.className), "zh-Hant", { numeric: true });
-    if (c !== 0) return c;
-    return String(a.displayName).localeCompare(String(b.displayName), "zh-Hant");
-  });
   return { homeroomClasses, counselorClasses, counselorStudents };
 }
 

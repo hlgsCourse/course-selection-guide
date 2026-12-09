@@ -28,10 +28,10 @@
     <div class="admin-action-bar" id="action-bar" hidden>
       <div class="admin-action-inner">
         <div class="admin-action-copy">
-          <strong>被動載入資料</strong>
-          <span>登入後請按右側按鈕載入名冊與班級指派，再進行快速設定。</span>
+          <strong>省額度載入（僅讀摘要）</strong>
+          <span>只讀取 3 份索引，不載入全校名冊。選定班級／教師後才查該範圍資料。</span>
         </div>
-        <button type="button" class="admin-btn primary admin-btn-load" id="btn-load">讀取資料</button>
+        <button type="button" class="admin-btn primary admin-btn-load" id="btn-load">讀取摘要</button>
       </div>
     </div>
     <div class="admin-status-bar" id="status-bar" hidden>
@@ -51,14 +51,14 @@
 
   <div class="admin-wrap" id="admin-app" hidden>
     <section class="admin-hero">
-      <p>為各班指定<strong>導師</strong>與<strong>課程諮詢教師</strong>，也可針對單一學生另外指定。支援整班套用、教師一次帶多班／多位學生等快速設定。</p>
+      <p>為各班指定<strong>導師</strong>與<strong>課程諮詢教師</strong>。本頁遵守免費額度鐵律：先讀索引，再按班／按人載入，絕不一次讀取全校名冊。</p>
     </section>
 
     <section class="stat-grid assign-stats" aria-label="指派統計">
       <div class="stat-card"><div class="label">班級數</div><div class="value" id="stat-classes">—</div></div>
       <div class="stat-card"><div class="label">已設導師</div><div class="value" id="stat-homeroom">—</div></div>
       <div class="stat-card"><div class="label">已設課諮（班）</div><div class="value" id="stat-class-counselor">—</div></div>
-      <div class="stat-card"><div class="label">個人課諮覆寫</div><div class="value" id="stat-personal">—</div></div>
+      <div class="stat-card"><div class="label">教師目錄</div><div class="value" id="stat-staff">—</div></div>
     </section>
 
     <div class="mode-tabs" role="tablist" aria-label="快速設定模式">
@@ -77,7 +77,7 @@
           </div>
         </div>
         <div class="panel-body" id="panel-body">
-          <div class="empty">登入後請按頂部「讀取資料」。</div>
+          <div class="empty">登入後請按頂部「讀取摘要」。</div>
         </div>
       </section>
 
@@ -106,15 +106,20 @@
       signInWithGoogle,
       signOutUser,
       ensureProfile,
-      listRoster,
-      buildClassAssignmentsFromRoster,
+      getClassAssignmentsMeta,
+      getStaffDirectoryMeta,
+      getClassIndexMeta,
+      classAssignmentsToRows,
+      listStudentsByClass,
       upsertClassAssignment,
       setStudentCounselor,
       assignCounselorToClassStudents,
       classAssignmentMap,
       teacherDirectory,
       resolveStudentTeachers,
-      resolveTeacherCharge,
+      loadTeacherCharge,
+      listRoster,
+      mergeRosterMetaFromRows,
     } from "./js/firebase-app.js";
 
     const authBar = document.getElementById("auth-bar");
@@ -134,33 +139,36 @@
 
     let profile = null;
     let user = null;
-    let roster = [];
     let classRows = [];
+    let staffList = [];
+    let classIndex = [];
     let dataLoaded = false;
     let toastTimer = null;
     let mode = "class";
     let selectedClass = "";
     let selectedStudentEmail = "";
     let selectedTeacherEmail = "";
+    /** @type {Map<string, any[]>} */
+    const studentsCache = new Map();
 
     const ROLE_ZH = { student: "學生", teacher: "教師", admin: "管理員" };
     const ALLOWED_ROLES = ["admin"];
     const MODE_META = {
       class: {
         title: "整班指定",
-        lead: "選擇班級後，一次設定導師與課程諮詢教師；亦可把課諮寫入全班個人指定。",
+        lead: "先選班級再載入該班學生（不讀其他班）。",
       },
       student: {
         title: "單一學生指定",
-        lead: "為個別學生指定或清除課程諮詢教師（覆寫該班預設）。",
+        lead: "先選班級載入該班名單，再指定個人課諮。",
       },
       teacher: {
         title: "單一教師指定",
-        lead: "以教師為中心：一次設定其導師班、責任班，或勾選責任學生。",
+        lead: "以教師為中心設定導師班／責任班；責任學生採查詢載入。",
       },
       overview: {
         title: "總覽表",
-        lead: "檢視各班導師／課諮與個人覆寫筆數，點班級可帶入「整班指定」。",
+        lead: "只顯示索引中的班級與指派（不載入學生名單）。",
       },
     };
 
@@ -181,6 +189,15 @@
           toastTimer = setTimeout(() => toast.classList.remove("is-visible"), err ? 7000 : 4200);
         }
       }
+    }
+
+    function friendlyError(e) {
+      const code = e?.code || "";
+      const raw = e?.message || String(e);
+      if (code === "permission-denied" || /Missing or insufficient permissions/i.test(raw)) {
+        return "權限不足：請確認此帳號為管理員。若剛匯入名冊，請先在名冊管理儲存／匯入以建立索引。";
+      }
+      return raw;
     }
 
     function escapeHtml(s) {
@@ -213,7 +230,7 @@
       }
       if (modeName === "login") {
         gateTitle.textContent = "請先登入管理員帳號";
-        gateText.textContent = "導師／課諮指派僅供系統管理員使用。請以管理員 Google 帳號登入。";
+        gateText.textContent = "導師／課諮指派僅供系統管理員使用。";
         gateActions.innerHTML = `
           <button type="button" class="admin-btn primary" id="gate-login">使用 Google 登入</button>
           <a class="admin-btn ghost" href="index.html">回選課手冊</a>`;
@@ -223,8 +240,7 @@
       }
       if (modeName === "denied") {
         gateTitle.textContent = "沒有管理員權限";
-        gateText.textContent =
-          detail || "你的帳號已登入，但不是管理員，無法進入此頁。";
+        gateText.textContent = detail || "你的帳號不是管理員。";
         gateActions.innerHTML = `
           <a class="admin-btn primary" href="index.html">回選課手冊</a>
           <button type="button" class="admin-btn ghost" id="gate-logout">登出</button>`;
@@ -244,9 +260,7 @@
 
     function unlockApp() {
       setLocked(false);
-      setMsg(
-        `已登入：${user.email}（${ROLE_ZH[profile.role] || profile.role}）。請按頂部「讀取資料」載入指派資料。`
-      );
+      setMsg(`已登入：${user.email}（管理員）。請按「讀取摘要」（約 3 次讀取，不含全校名冊）。`);
       renderAll();
     }
 
@@ -278,92 +292,85 @@
       };
     }
 
-    function isValidClassName(value) {
-      const v = String(value || "").trim();
-      return /^\d{3}$/.test(v);
-    }
-
     function uniqueClassNames() {
-      const fromRoster = roster
-        .filter((r) => r.role === "student")
-        .map((r) => String(r.className || "").trim())
-        .filter(isValidClassName);
-      const fromClasses = classRows.map((c) => String(c.className || c.id || "").trim()).filter(isValidClassName);
-      return [...new Set([...fromRoster, ...fromClasses])].sort((a, b) =>
-        a.localeCompare(b, "zh-Hant", { numeric: true })
-      );
+      const set = new Set();
+      classIndex.forEach((c) => {
+        const cn = String(c.className || c || "").trim();
+        if (/^\d{3}$/.test(cn)) set.add(cn);
+      });
+      classRows.forEach((c) => {
+        if (/^\d{3}$/.test(c.className)) set.add(c.className);
+      });
+      return [...set].sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
     }
 
     function teachers() {
-      return [...teacherDirectory(roster).values()].sort((a, b) =>
+      return [...teacherDirectory(staffList).values()].sort((a, b) =>
         String(a.displayName).localeCompare(String(b.displayName), "zh-Hant")
       );
     }
 
     function teacherLabel(email) {
       if (!email) return "（未指定）";
-      const t = teacherDirectory(roster).get(email);
-      return t ? `${t.displayName}（${email}）` : email;
+      const t = teacherDirectory(staffList).get(email);
+      return t ? `${t.displayName}` : email;
     }
 
     function teacherNameOf(email) {
       if (!email) return "";
-      return teacherDirectory(roster).get(email)?.displayName || "";
+      return teacherDirectory(staffList).get(email)?.displayName || "";
     }
 
-    function studentsOfClass(className) {
-      return roster
-        .filter((r) => r.role === "student" && String(r.className || "").trim() === className)
-        .sort((a, b) => {
-          const sa = Number(a.seatNo) || 0;
-          const sb = Number(b.seatNo) || 0;
-          if (sa !== sb) return sa - sb;
-          return String(a.displayName || "").localeCompare(String(b.displayName || ""), "zh-Hant");
-        });
+    function normalizeEmail(v) {
+      return String(v || "").trim().toLowerCase();
     }
 
     function classRowOf(className) {
       return classAssignmentMap(classRows).get(className) || null;
     }
 
-    function teacherOptionsHtml(selected, includeEmpty = true) {
-      const opts = teachers()
-        .map(
-          (t) =>
-            `<option value="${escapeHtml(t.email)}" ${t.email === selected ? "selected" : ""}>${escapeHtml(t.displayName)}（${escapeHtml(t.email)}）</option>`
-        )
-        .join("");
+    function teacherOptionsHtml(selected) {
       return (
-        (includeEmpty ? `<option value="">（未指定／清除）</option>` : "") + opts
+        `<option value="">（未指定／清除）</option>` +
+        teachers()
+          .map(
+            (t) =>
+              `<option value="${escapeHtml(t.email)}" ${t.email === selected ? "selected" : ""}>${escapeHtml(t.displayName)}</option>`
+          )
+          .join("")
       );
     }
 
     function updateStats() {
       const classes = uniqueClassNames();
-      const map = classAssignmentMap(classRows);
       let homeroom = 0;
       let classCounselor = 0;
-      classes.forEach((cn) => {
-        const row = map.get(cn);
-        if (row?.homeroomTeacherEmail) homeroom += 1;
-        if (row?.counselorTeacherEmail) classCounselor += 1;
+      classRows.forEach((r) => {
+        if (r.homeroomTeacherEmail) homeroom += 1;
+        if (r.counselorTeacherEmail) classCounselor += 1;
       });
-      const personal = roster.filter(
-        (r) => r.role === "student" && String(r.counselorTeacherEmail || "").trim()
-      ).length;
       document.getElementById("stat-classes").textContent = String(classes.length);
       document.getElementById("stat-homeroom").textContent = String(homeroom);
       document.getElementById("stat-class-counselor").textContent = String(classCounselor);
-      document.getElementById("stat-personal").textContent = String(personal);
+      document.getElementById("stat-staff").textContent = String(staffList.length);
     }
 
     function requireAdmin() {
-      if (profile?.role !== "admin") {
-        throw new Error("需要管理員權限。");
-      }
+      if (profile?.role !== "admin") throw new Error("需要管理員權限。");
     }
 
-    async function reload(options = {}) {
+    async function ensureStudents(className, { force = false } = {}) {
+      if (!force && studentsCache.has(className)) return studentsCache.get(className);
+      const rows = await listStudentsByClass(className);
+      studentsCache.set(className, rows);
+      // 回寫該班人數到記憶體索引（不另讀）
+      const hit = classIndex.find((c) => c.className === className);
+      if (hit) hit.studentCount = rows.length;
+      else classIndex.push({ className, studentCount: rows.length });
+      return rows;
+    }
+
+    async function reloadMeta(options = {}) {
       const { silent = false } = options;
       await requireAdmin();
       const btn = document.getElementById("btn-load");
@@ -372,23 +379,31 @@
         btn.textContent = "讀取中…";
       }
       try {
-        if (!silent) setMsg("正在讀取名冊與班級指派…");
-        roster = await listRoster();
-        classRows = buildClassAssignmentsFromRoster(roster);
+        if (!silent) setMsg("正在讀取 3 份索引（班級指派／教師目錄／班級清單）…");
+        const [assignMeta, staffMeta, indexMeta] = await Promise.all([
+          getClassAssignmentsMeta(),
+          getStaffDirectoryMeta(),
+          getClassIndexMeta(),
+        ]);
+        classRows = classAssignmentsToRows(assignMeta.classes);
+        staffList = staffMeta.staff;
+        classIndex = indexMeta.classes;
+        studentsCache.clear();
         dataLoaded = true;
         const classes = uniqueClassNames();
         if (!selectedClass && classes.length) selectedClass = classes[0];
         if (selectedClass && !classes.includes(selectedClass)) selectedClass = classes[0] || "";
-        const teacherList = teachers();
-        if (!selectedTeacherEmail && teacherList.length) selectedTeacherEmail = teacherList[0].email;
-        const students = roster.filter((r) => r.role === "student");
-        if (!selectedStudentEmail && students.length) selectedStudentEmail = students[0].email;
+        if (!selectedTeacherEmail && staffList.length) selectedTeacherEmail = staffList[0].email;
         renderAll();
-        if (!silent) setMsg(`讀取完成：名冊 ${roster.length} 筆、班級指派 ${classRows.length} 筆。`);
+        if (!silent) {
+          setMsg(
+            `摘要讀取完成：班級 ${classes.length}、教師 ${staffList.length}（約 3 次讀取）。請再選班載入學生。`
+          );
+        }
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = "讀取資料";
+          btn.textContent = "讀取摘要";
         }
       }
     }
@@ -409,7 +424,7 @@
     function renderAll() {
       updateStats();
       if (!dataLoaded) {
-        panelBody.innerHTML = `<div class="empty">尚未讀取資料。請按頂部「讀取資料」。</div>`;
+        panelBody.innerHTML = `<div class="empty">尚未讀取摘要。請按頂部「讀取摘要」。</div>`;
         sideSummary.innerHTML = `<div class="empty">尚未載入資料。</div>`;
         return;
       }
@@ -422,24 +437,29 @@
     function renderClassMode() {
       const classes = uniqueClassNames();
       if (!classes.length) {
-        panelBody.innerHTML = `<div class="empty">名冊中尚無有效班級（需為三碼數字，如 101）。請先至名冊管理匯入學生。</div>`;
+        panelBody.innerHTML = `
+          <div class="empty">索引尚無班級。請先至名冊管理匯入學生；或在確認需要時按下方按鈕「重建索引」（會暫時讀取全校名冊一次）。</div>
+          <div class="toolbar" style="justify-content:center;">
+            <button type="button" class="admin-btn ghost" id="btn-rebuild-meta">重建索引（耗額度）</button>
+          </div>`;
+        document.getElementById("btn-rebuild-meta").onclick = rebuildMetaFromFullRoster;
         sideSummary.innerHTML = `<div class="empty">無可指定班級。</div>`;
         return;
       }
       if (!selectedClass) selectedClass = classes[0];
       const row = classRowOf(selectedClass);
-      const students = studentsOfClass(selectedClass);
-      const personalCount = students.filter((s) => s.counselorTeacherEmail).length;
+      const cached = studentsCache.get(selectedClass);
 
       panelBody.innerHTML = `
         <div class="field">
           <label for="class-pick">選擇班級</label>
           <select id="class-pick">${classes
-            .map(
-              (c) =>
-                `<option value="${escapeHtml(c)}" ${c === selectedClass ? "selected" : ""}>${escapeHtml(c)}（${studentsOfClass(c).length} 人）</option>`
-            )
+            .map((c) => `<option value="${escapeHtml(c)}" ${c === selectedClass ? "selected" : ""}>${escapeHtml(c)}</option>`)
             .join("")}</select>
+        </div>
+        <div class="toolbar">
+          <button type="button" class="admin-btn ghost" id="btn-load-class">載入此班學生</button>
+          <span class="muted">${cached ? `已快取 ${cached.length} 人` : "尚未載入此班（不讀其他班）"}</span>
         </div>
         <div class="field-row">
           <div class="field">
@@ -453,7 +473,7 @@
         </div>
         <label class="check-line">
           <input type="checkbox" id="class-write-students" />
-          同步寫入全班學生的個人課諮指定
+          同步寫入本班學生的個人課諮指定（會先載入此班）
         </label>
         <label class="check-line">
           <input type="checkbox" id="class-overwrite" checked />
@@ -462,37 +482,49 @@
         <div class="toolbar" style="margin-top:14px;">
           <button type="button" class="admin-btn primary" id="btn-save-class">儲存整班指派</button>
           <button type="button" class="admin-btn ghost" id="btn-clear-class">清除此班導師／課諮</button>
-        </div>
-        <div class="hint-box" style="margin-top:12px;">
-          目前 ${escapeHtml(selectedClass)} 班共 ${students.length} 位學生；其中 ${personalCount} 位有個人課諮覆寫。
-          整班預設會套用到未覆寫的學生；勾選「同步寫入」可把課諮直接寫進學生名冊。
         </div>`;
 
       document.getElementById("class-pick").onchange = (e) => {
         selectedClass = e.target.value;
         renderAll();
       };
+      document.getElementById("btn-load-class").onclick = async () => {
+        try {
+          setMsg(`正在載入 ${selectedClass} 班…`);
+          const rows = await ensureStudents(selectedClass, { force: true });
+          setMsg(`已載入 ${selectedClass} 班 ${rows.length} 人。`);
+          renderAll();
+        } catch (e) {
+          setMsg(friendlyError(e), true);
+        }
+      };
       document.getElementById("btn-save-class").onclick = onSaveClass;
       document.getElementById("btn-clear-class").onclick = onClearClass;
 
+      const personalCount = (cached || []).filter((s) => s.counselorTeacherEmail).length;
       sideSummary.innerHTML = `
         <div class="summary-block">
           <h3>${escapeHtml(selectedClass)} 班</h3>
           <p><span class="k">導師</span>${escapeHtml(teacherLabel(row?.homeroomTeacherEmail))}</p>
           <p><span class="k">課諮（班）</span>${escapeHtml(teacherLabel(row?.counselorTeacherEmail))}</p>
-          <p><span class="k">學生數</span>${students.length}</p>
-          <p><span class="k">個人覆寫</span>${personalCount}</p>
+          <p><span class="k">已載入學生</span>${cached ? cached.length : "尚未載入"}</p>
+          <p><span class="k">個人覆寫</span>${cached ? personalCount : "—"}</p>
         </div>
         <div class="mini-list">
-          ${students
+          ${(cached || [])
             .slice(0, 12)
             .map((s) => {
               const resolved = resolveStudentTeachers(s, classAssignmentMap(classRows));
-              const mark = resolved.counselorSource === "student" ? "個人" : resolved.counselorSource === "class" ? "班級" : "未設";
+              const mark =
+                resolved.counselorSource === "student"
+                  ? "個人"
+                  : resolved.counselorSource === "class"
+                    ? "班級"
+                    : "未設";
               return `<div class="mini-row"><strong>${escapeHtml(s.seatNo || "—")}. ${escapeHtml(s.displayName || s.email)}</strong><span>${escapeHtml(mark)}</span></div>`;
             })
             .join("")}
-          ${students.length > 12 ? `<div class="mini-row muted">…其餘 ${students.length - 12} 位</div>` : ""}
+          ${!cached ? `<div class="mini-row muted">按「載入此班學生」後顯示名單</div>` : ""}
         </div>`;
     }
 
@@ -504,28 +536,28 @@
         const counselorTeacherEmail = document.getElementById("class-counselor").value;
         const writeStudents = document.getElementById("class-write-students").checked;
         const overwrite = document.getElementById("class-overwrite").checked;
-        await upsertClassAssignment(
-          {
-            className,
-            homeroomTeacherEmail,
-            homeroomTeacherName: teacherNameOf(homeroomTeacherEmail),
-            counselorTeacherEmail,
-            counselorTeacherName: teacherNameOf(counselorTeacherEmail),
-          },
-          { rosterRows: roster }
-        );
+        await upsertClassAssignment({
+          className,
+          homeroomTeacherEmail,
+          homeroomTeacherName: teacherNameOf(homeroomTeacherEmail),
+          counselorTeacherEmail,
+          counselorTeacherName: teacherNameOf(counselorTeacherEmail),
+        });
+        studentsCache.delete(className);
         let extra = "";
         if (writeStudents) {
+          const students = await ensureStudents(className, { force: true });
           const result = await assignCounselorToClassStudents(className, counselorTeacherEmail, {
             overwriteIndividual: overwrite,
-            rosterRows: roster,
+            students,
             counselorTeacherName: teacherNameOf(counselorTeacherEmail),
           });
           extra = `；個人指定更新 ${result.updated}、略過 ${result.skipped}`;
+          studentsCache.delete(className);
         }
-        setMsg(`已儲存 ${className} 班指派${extra}。`);
-        await reload({ silent: true });
+        await reloadMeta({ silent: true });
         selectedClass = className;
+        setMsg(`已儲存 ${className} 班指派${extra}。`);
         renderAll();
       } catch (e) {
         setMsg(friendlyError(e), true);
@@ -533,123 +565,91 @@
     }
 
     async function onClearClass() {
-      if (!confirm(`確定清除 ${selectedClass} 班的導師與課諮整班設定？\n（不會自動清除學生個人覆寫）`)) return;
+      if (!confirm(`確定清除 ${selectedClass} 班的導師與課諮整班設定？`)) return;
       try {
         await requireAdmin();
-        await upsertClassAssignment(
-          {
-            className: selectedClass,
-            homeroomTeacherEmail: "",
-            homeroomTeacherName: "",
-            counselorTeacherEmail: "",
-            counselorTeacherName: "",
-          },
-          { rosterRows: roster }
-        );
+        await upsertClassAssignment({
+          className: selectedClass,
+          homeroomTeacherEmail: "",
+          homeroomTeacherName: "",
+          counselorTeacherEmail: "",
+          counselorTeacherName: "",
+        });
+        studentsCache.delete(selectedClass);
+        await reloadMeta({ silent: true });
         setMsg(`已清除 ${selectedClass} 班整班指派。`);
-        await reload({ silent: true });
+        renderAll();
       } catch (e) {
         setMsg(friendlyError(e), true);
       }
     }
 
-    function friendlyError(e) {
-      const code = e?.code || "";
-      const raw = e?.message || String(e);
-      if (code === "permission-denied" || /Missing or insufficient permissions/i.test(raw)) {
-        return "權限不足：請確認此帳號在名冊中為管理員，且可讀取名冊。若名冊管理可正常讀取，請重新整理後再試。";
-      }
-      return raw;
-    }
-
     function renderStudentMode() {
-      const students = roster
-        .filter((r) => r.role === "student")
-        .sort((a, b) => {
-          const c = String(a.className || "").localeCompare(String(b.className || ""), "zh-Hant", {
-            numeric: true,
-          });
-          if (c !== 0) return c;
-          return (Number(a.seatNo) || 0) - (Number(b.seatNo) || 0);
-        });
-      if (!students.length) {
-        panelBody.innerHTML = `<div class="empty">尚無學生名冊。</div>`;
-        sideSummary.innerHTML = `<div class="empty">無可指定學生。</div>`;
+      const classes = uniqueClassNames();
+      if (!classes.length) {
+        panelBody.innerHTML = `<div class="empty">索引尚無班級。</div>`;
+        sideSummary.innerHTML = `<div class="empty">—</div>`;
         return;
       }
-      if (!selectedStudentEmail || !students.some((s) => s.email === selectedStudentEmail)) {
-        selectedStudentEmail = students[0].email;
-      }
-      const student = students.find((s) => s.email === selectedStudentEmail);
-      const resolved = resolveStudentTeachers(student, classAssignmentMap(classRows));
-      const classes = uniqueClassNames();
+      if (!selectedClass) selectedClass = classes[0];
+      const cached = studentsCache.get(selectedClass) || [];
+      if (cached.length && !selectedStudentEmail) selectedStudentEmail = cached[0].email;
 
       panelBody.innerHTML = `
         <div class="field-row">
           <div class="field">
-            <label for="stu-class-filter">先篩班級（可選）</label>
-            <select id="stu-class-filter">
-              <option value="">全部班級</option>
-              ${classes
-                .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
-                .join("")}
-            </select>
+            <label for="stu-class">班級（必選，只載入這一班）</label>
+            <select id="stu-class">${classes
+              .map((c) => `<option value="${escapeHtml(c)}" ${c === selectedClass ? "selected" : ""}>${escapeHtml(c)}</option>`)
+              .join("")}</select>
           </div>
-          <div class="field">
-            <label for="stu-search">搜尋學生</label>
-            <input id="stu-search" type="search" placeholder="姓名／信箱／學號／班號" />
+          <div class="field" style="display:flex;align-items:flex-end;">
+            <button type="button" class="admin-btn ghost" id="btn-load-stu-class" style="width:100%;">載入此班學生</button>
           </div>
         </div>
         <div class="field">
           <label for="stu-pick">選擇學生</label>
-          <select id="stu-pick" size="8" class="tall-select"></select>
+          <select id="stu-pick" size="8" class="tall-select">
+            ${
+              cached.length
+                ? cached
+                    .map((s) => {
+                      const mark = s.counselorTeacherEmail ? "★" : "·";
+                      return `<option value="${escapeHtml(s.email)}" ${s.email === selectedStudentEmail ? "selected" : ""}>${escapeHtml(mark)} ${escapeHtml(s.seatNo || "—")} ${escapeHtml(s.displayName || s.email)}</option>`;
+                    })
+                    .join("")
+                : `<option value="">（請先載入此班）</option>`
+            }
+          </select>
         </div>
         <div class="field">
           <label for="stu-counselor">課程諮詢教師（個人指定）</label>
-          <select id="stu-counselor">${teacherOptionsHtml(student?.counselorTeacherEmail || "")}</select>
+          <select id="stu-counselor">${teacherOptionsHtml(
+            cached.find((s) => s.email === selectedStudentEmail)?.counselorTeacherEmail || ""
+          )}</select>
         </div>
         <div class="toolbar">
           <button type="button" class="admin-btn primary" id="btn-save-student">儲存這位學生</button>
           <button type="button" class="admin-btn ghost" id="btn-clear-student">清除個人指定</button>
-        </div>
-        <div class="hint-box">
-          個人指定會覆寫整班課諮預設。清除後改回使用班級預設
-          （目前班級預設：${escapeHtml(teacherLabel(classRowOf(student?.className)?.counselorTeacherEmail))}）。
         </div>`;
 
-      const pick = document.getElementById("stu-pick");
-      const filterSel = document.getElementById("stu-class-filter");
-      const searchInput = document.getElementById("stu-search");
-      if (student?.className) filterSel.value = student.className;
-
-      function fillStudentOptions() {
-        const q = (searchInput.value || "").trim().toLowerCase();
-        const cf = filterSel.value;
-        const filtered = students.filter((s) => {
-          if (cf && String(s.className || "") !== cf) return false;
-          if (!q) return true;
-          const blob = [s.email, s.displayName, s.className, s.seatNo, s.studentNo].join(" ").toLowerCase();
-          return blob.includes(q);
-        });
-        pick.innerHTML = filtered
-          .map((s) => {
-            const mark = s.counselorTeacherEmail ? "★" : "·";
-            return `<option value="${escapeHtml(s.email)}" ${s.email === selectedStudentEmail ? "selected" : ""}>${escapeHtml(mark)} ${escapeHtml(s.className || "—")}-${escapeHtml(s.seatNo || "—")} ${escapeHtml(s.displayName || s.email)}</option>`;
-          })
-          .join("");
-        if (!filtered.some((s) => s.email === selectedStudentEmail) && filtered[0]) {
-          selectedStudentEmail = filtered[0].email;
-          pick.value = selectedStudentEmail;
-        }
-      }
-
-      fillStudentOptions();
-      filterSel.onchange = () => {
-        fillStudentOptions();
+      document.getElementById("stu-class").onchange = (e) => {
+        selectedClass = e.target.value;
+        selectedStudentEmail = "";
+        renderAll();
       };
-      searchInput.oninput = () => fillStudentOptions();
-      pick.onchange = () => {
-        selectedStudentEmail = pick.value;
+      document.getElementById("btn-load-stu-class").onclick = async () => {
+        try {
+          const rows = await ensureStudents(selectedClass, { force: true });
+          selectedStudentEmail = rows[0]?.email || "";
+          setMsg(`已載入 ${selectedClass} 班 ${rows.length} 人。`);
+          renderAll();
+        } catch (e) {
+          setMsg(friendlyError(e), true);
+        }
+      };
+      document.getElementById("stu-pick").onchange = (e) => {
+        selectedStudentEmail = e.target.value;
         renderAll();
       };
 
@@ -657,29 +657,40 @@
         try {
           await requireAdmin();
           const email = document.getElementById("stu-pick").value;
+          if (!email) throw new Error("請先載入班級並選擇學生。");
           const counselor = document.getElementById("stu-counselor").value;
           await setStudentCounselor(email, counselor, teacherNameOf(counselor));
-          const stu = roster.find((r) => r.email === email);
-          setMsg(`已更新「${stu?.displayName || email}」的個人課諮指派。`);
+          studentsCache.delete(selectedClass);
+          await ensureStudents(selectedClass, { force: true });
           selectedStudentEmail = email;
-          await reload({ silent: true });
+          setMsg("已更新個人課諮指派。");
+          renderAll();
         } catch (e) {
-          setMsg(e.message || String(e), true);
+          setMsg(friendlyError(e), true);
         }
       };
       document.getElementById("btn-clear-student").onclick = async () => {
         try {
           await requireAdmin();
           const email = document.getElementById("stu-pick").value;
+          if (!email) throw new Error("請先選擇學生。");
           await setStudentCounselor(email, "", "");
-          setMsg("已清除個人課諮指定，改回班級預設。");
+          studentsCache.delete(selectedClass);
+          await ensureStudents(selectedClass, { force: true });
           selectedStudentEmail = email;
-          await reload({ silent: true });
+          setMsg("已清除個人課諮指定。");
+          renderAll();
         } catch (e) {
-          setMsg(e.message || String(e), true);
+          setMsg(friendlyError(e), true);
         }
       };
 
+      const student = cached.find((s) => s.email === selectedStudentEmail);
+      if (!student) {
+        sideSummary.innerHTML = `<div class="empty">請載入班級並選擇學生。</div>`;
+        return;
+      }
+      const resolved = resolveStudentTeachers(student, classAssignmentMap(classRows));
       sideSummary.innerHTML = `
         <div class="summary-block">
           <h3>${escapeHtml(student.displayName || student.email)}</h3>
@@ -698,21 +709,16 @@
 
     function renderTeacherMode() {
       const teacherList = teachers();
+      const classes = uniqueClassNames();
       if (!teacherList.length) {
-        panelBody.innerHTML = `<div class="empty">名冊中尚無教師／管理員可供指派。</div>`;
-        sideSummary.innerHTML = `<div class="empty">無可選教師。</div>`;
+        panelBody.innerHTML = `<div class="empty">教師目錄是空的。請先在名冊管理新增／匯入教師。</div>`;
+        sideSummary.innerHTML = `<div class="empty">—</div>`;
         return;
       }
-      if (!selectedTeacherEmail || !teacherList.some((t) => t.email === selectedTeacherEmail)) {
-        selectedTeacherEmail = teacherList[0].email;
-      }
-      const charge = resolveTeacherCharge(selectedTeacherEmail, roster, classRows);
-      const classes = uniqueClassNames();
-      const allStudents = roster
-        .filter((r) => r.role === "student")
-        .sort((a, b) =>
-          String(a.className || "").localeCompare(String(b.className || ""), "zh-Hant", { numeric: true })
-        );
+      if (!selectedTeacherEmail) selectedTeacherEmail = teacherList[0].email;
+      const chargeHint = sideSummary.dataset.charge
+        ? JSON.parse(sideSummary.dataset.charge)
+        : null;
 
       panelBody.innerHTML = `
         <div class="field">
@@ -720,118 +726,82 @@
           <select id="tch-pick">${teacherList
             .map(
               (t) =>
-                `<option value="${escapeHtml(t.email)}" ${t.email === selectedTeacherEmail ? "selected" : ""}>${escapeHtml(t.displayName)}（${escapeHtml(t.email)}）</option>`
+                `<option value="${escapeHtml(t.email)}" ${t.email === selectedTeacherEmail ? "selected" : ""}>${escapeHtml(t.displayName)}</option>`
             )
             .join("")}</select>
         </div>
-
+        <div class="toolbar">
+          <button type="button" class="admin-btn ghost" id="btn-load-teacher">載入此教師的責任名單</button>
+          <span class="muted">依 meta + 該師責任班查詢，不掃全校</span>
+        </div>
         <div class="assign-section">
           <h3>設為導師的班級</h3>
           <div class="check-grid" id="tch-homeroom-classes">
             ${classes
               .map((c) => {
-                const checked = charge.homeroomClasses.includes(c);
+                const current = classRowOf(c);
+                const checked =
+                  normalizeEmail(current?.homeroomTeacherEmail) === selectedTeacherEmail;
                 return `<label class="check-chip"><input type="checkbox" value="${escapeHtml(c)}" ${checked ? "checked" : ""}/> ${escapeHtml(c)}</label>`;
               })
-              .join("") || "<span class='muted'>無名單</span>"}
+              .join("")}
           </div>
         </div>
-
         <div class="assign-section">
-          <h3>設為課程諮詢教師的班級（整班預設）</h3>
+          <h3>設為課程諮詢教師的班級</h3>
           <div class="check-grid" id="tch-counselor-classes">
             ${classes
               .map((c) => {
-                const checked = charge.counselorClasses.includes(c);
+                const current = classRowOf(c);
+                const checked =
+                  normalizeEmail(current?.counselorTeacherEmail) === selectedTeacherEmail;
                 return `<label class="check-chip"><input type="checkbox" value="${escapeHtml(c)}" ${checked ? "checked" : ""}/> ${escapeHtml(c)}</label>`;
               })
-              .join("") || "<span class='muted'>無名單</span>"}
+              .join("")}
           </div>
           <label class="check-line" style="margin-top:10px;">
             <input type="checkbox" id="tch-sync-students" />
             儲存責任班時，同步寫入該班學生個人課諮指定
           </label>
         </div>
-
-        <div class="assign-section">
-          <h3>直接指定責任學生（個人覆寫）</h3>
-          <div class="field-row">
-            <div class="field">
-              <label for="tch-stu-class">篩選班級</label>
-              <select id="tch-stu-class">
-                <option value="">全部班級</option>
-                ${classes.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}
-              </select>
-            </div>
-            <div class="field">
-              <label for="tch-stu-search">搜尋</label>
-              <input id="tch-stu-search" type="search" placeholder="姓名／信箱…" />
-            </div>
-          </div>
-          <div class="student-check-list" id="tch-student-list"></div>
-          <div class="toolbar" style="margin-top:8px;">
-            <button type="button" class="admin-btn ghost" id="btn-tch-select-visible">全選目前清單</button>
-            <button type="button" class="admin-btn ghost" id="btn-tch-clear-visible">取消目前清單</button>
-          </div>
-        </div>
-
         <div class="toolbar" style="margin-top:16px;">
-          <button type="button" class="admin-btn primary" id="btn-save-teacher">儲存此教師的全部指派</button>
+          <button type="button" class="admin-btn primary" id="btn-save-teacher">儲存此教師的班級指派</button>
+        </div>
+        <div class="assign-section" id="tch-charge-box">
+          <h3>責任學生（查詢結果）</h3>
+          <div class="mini-list" id="tch-charge-list">
+            ${
+              chargeHint
+                ? chargeHint.counselorStudents
+                    .slice(0, 20)
+                    .map(
+                      (s) =>
+                        `<div class="mini-row"><strong>${escapeHtml(s.className)} ${escapeHtml(s.displayName)}</strong><span>${s.source === "student" ? "個人" : "班級"}</span></div>`
+                    )
+                    .join("") || `<div class="mini-row muted">無</div>`
+                : `<div class="mini-row muted">按上方「載入此教師的責任名單」</div>`
+            }
+          </div>
         </div>`;
-
-      const studentListHost = document.getElementById("tch-student-list");
-      const stuClassFilter = document.getElementById("tch-stu-class");
-      const stuSearch = document.getElementById("tch-stu-search");
-      const selectedStudentSet = new Set(
-        charge.counselorStudents.filter((s) => s.source === "student").map((s) => s.email)
-      );
-
-      function fillTeacherStudents() {
-        const cf = stuClassFilter.value;
-        const q = (stuSearch.value || "").trim().toLowerCase();
-        const filtered = allStudents.filter((s) => {
-          if (cf && String(s.className || "") !== cf) return false;
-          if (!q) return true;
-          const blob = [s.email, s.displayName, s.className, s.seatNo].join(" ").toLowerCase();
-          return blob.includes(q);
-        });
-        studentListHost.innerHTML = filtered
-          .map((s) => {
-            const email = String(s.email || "").toLowerCase();
-            const checked = selectedStudentSet.has(email);
-            return `<label class="check-line dense"><input type="checkbox" data-student="${escapeHtml(email)}" ${checked ? "checked" : ""}/> <strong>${escapeHtml(s.className || "—")}-${escapeHtml(s.seatNo || "—")}</strong> ${escapeHtml(s.displayName || s.email)}</label>`;
-          })
-          .join("") || `<div class="empty">沒有符合的學生。</div>`;
-
-        studentListHost.querySelectorAll("input[data-student]").forEach((input) => {
-          input.onchange = () => {
-            const email = input.getAttribute("data-student");
-            if (input.checked) selectedStudentSet.add(email);
-            else selectedStudentSet.delete(email);
-          };
-        });
-      }
-
-      fillTeacherStudents();
-      stuClassFilter.onchange = fillTeacherStudents;
-      stuSearch.oninput = fillTeacherStudents;
-
-      document.getElementById("btn-tch-select-visible").onclick = () => {
-        studentListHost.querySelectorAll("input[data-student]").forEach((input) => {
-          input.checked = true;
-          selectedStudentSet.add(input.getAttribute("data-student"));
-        });
-      };
-      document.getElementById("btn-tch-clear-visible").onclick = () => {
-        studentListHost.querySelectorAll("input[data-student]").forEach((input) => {
-          input.checked = false;
-          selectedStudentSet.delete(input.getAttribute("data-student"));
-        });
-      };
 
       document.getElementById("tch-pick").onchange = (e) => {
         selectedTeacherEmail = e.target.value;
+        delete sideSummary.dataset.charge;
         renderAll();
+      };
+
+      document.getElementById("btn-load-teacher").onclick = async () => {
+        try {
+          setMsg("正在載入此教師責任名單…");
+          const charge = await loadTeacherCharge(selectedTeacherEmail);
+          sideSummary.dataset.charge = JSON.stringify(charge);
+          setMsg(
+            `已載入：導師班 ${charge.homeroomClasses.length}、責任班 ${charge.counselorClasses.length}、責任學生 ${charge.counselorStudents.length}。`
+          );
+          renderAll();
+        } catch (e) {
+          setMsg(friendlyError(e), true);
+        }
       };
 
       document.getElementById("btn-save-teacher").onclick = async () => {
@@ -840,172 +810,130 @@
           const teacherEmail = document.getElementById("tch-pick").value;
           const teacherName = teacherNameOf(teacherEmail);
           const syncStudents = document.getElementById("tch-sync-students").checked;
-
           const nextHomeroom = new Set(
             [...document.querySelectorAll("#tch-homeroom-classes input:checked")].map((i) => i.value)
           );
-          const nextCounselorClasses = new Set(
+          const nextCounselor = new Set(
             [...document.querySelectorAll("#tch-counselor-classes input:checked")].map((i) => i.value)
           );
 
-          // 更新班級層級：此教師相關的勾選／取消
           for (const cn of uniqueClassNames()) {
             const current = classRowOf(cn) || {};
             const patch = { className: cn };
             let changed = false;
-
-            const wasHomeroom = String(current.homeroomTeacherEmail || "").toLowerCase() === teacherEmail;
-            const wantHomeroom = nextHomeroom.has(cn);
-            if (wantHomeroom && !wasHomeroom) {
+            const wasH = normalizeEmail(current.homeroomTeacherEmail) === teacherEmail;
+            const wantH = nextHomeroom.has(cn);
+            if (wantH && !wasH) {
               patch.homeroomTeacherEmail = teacherEmail;
               patch.homeroomTeacherName = teacherName;
               changed = true;
-            } else if (!wantHomeroom && wasHomeroom) {
+            } else if (!wantH && wasH) {
               patch.homeroomTeacherEmail = "";
               patch.homeroomTeacherName = "";
               changed = true;
             }
-
-            const wasCounselor =
-              String(current.counselorTeacherEmail || "").toLowerCase() === teacherEmail;
-            const wantCounselor = nextCounselorClasses.has(cn);
-            if (wantCounselor && !wasCounselor) {
+            const wasC = normalizeEmail(current.counselorTeacherEmail) === teacherEmail;
+            const wantC = nextCounselor.has(cn);
+            if (wantC && !wasC) {
               patch.counselorTeacherEmail = teacherEmail;
               patch.counselorTeacherName = teacherName;
               changed = true;
-            } else if (!wantCounselor && wasCounselor) {
+            } else if (!wantC && wasC) {
               patch.counselorTeacherEmail = "";
               patch.counselorTeacherName = "";
               changed = true;
             }
-
             if (changed) {
-              await upsertClassAssignment(patch, { rosterRows: roster });
-              // 每次寫入後重載名冊，避免後續班級覆寫先前教師清單
-              roster = await listRoster();
-              classRows = buildClassAssignmentsFromRoster(roster);
-            }
-            if (syncStudents && wantCounselor) {
-              await assignCounselorToClassStudents(cn, teacherEmail, {
-                overwriteIndividual: true,
-                rosterRows: roster,
-                counselorTeacherName: teacherName,
-              });
-              roster = await listRoster();
-              classRows = buildClassAssignmentsFromRoster(roster);
+              await upsertClassAssignment(patch);
+              studentsCache.delete(cn);
+              if (syncStudents && wantC) {
+                const students = await ensureStudents(cn, { force: true });
+                await assignCounselorToClassStudents(cn, teacherEmail, {
+                  overwriteIndividual: true,
+                  students,
+                  counselorTeacherName: teacherName,
+                });
+                studentsCache.delete(cn);
+              }
             }
           }
 
-          // 個人責任學生：與目前此教師的個人覆寫對齊
-          const previousPersonal = new Set(
-            roster
-              .filter(
-                (r) =>
-                  r.role === "student" &&
-                  String(r.counselorTeacherEmail || "").toLowerCase() === teacherEmail
-              )
-              .map((r) => String(r.email).toLowerCase())
-          );
-          for (const email of selectedStudentSet) {
-            if (!previousPersonal.has(email)) {
-              await setStudentCounselor(email, teacherEmail, teacherName);
-            }
-          }
-          for (const email of previousPersonal) {
-            if (!selectedStudentSet.has(email)) {
-              await setStudentCounselor(email, "", "");
-            }
-          }
-
-          setMsg(`已更新「${teacherName || teacherEmail}」的導師班／責任班／責任學生指派。`);
+          await reloadMeta({ silent: true });
           selectedTeacherEmail = teacherEmail;
-          await reload({ silent: true });
+          delete sideSummary.dataset.charge;
+          setMsg(`已更新「${teacherName || teacherEmail}」的班級指派。`);
+          renderAll();
         } catch (e) {
           setMsg(friendlyError(e), true);
         }
       };
 
+      const charge = sideSummary.dataset.charge ? JSON.parse(sideSummary.dataset.charge) : null;
       sideSummary.innerHTML = `
         <div class="summary-block">
           <h3>${escapeHtml(teacherNameOf(selectedTeacherEmail) || selectedTeacherEmail)}</h3>
-          <p><span class="k">導師班</span>${charge.homeroomClasses.length ? escapeHtml(charge.homeroomClasses.join("、")) : "無"}</p>
-          <p><span class="k">責任班</span>${charge.counselorClasses.length ? escapeHtml(charge.counselorClasses.join("、")) : "無"}</p>
-          <p><span class="k">責任學生</span>${charge.counselorStudents.length} 人</p>
-        </div>
-        <div class="mini-list">
-          ${charge.counselorStudents
-            .slice(0, 15)
-            .map(
-              (s) =>
-                `<div class="mini-row"><strong>${escapeHtml(s.className)} ${escapeHtml(s.displayName)}</strong><span>${s.source === "student" ? "個人" : "班級"}</span></div>`
-            )
-            .join("")}
-          ${charge.counselorStudents.length > 15 ? `<div class="mini-row muted">…其餘 ${charge.counselorStudents.length - 15} 人</div>` : ""}
-          ${!charge.counselorStudents.length ? `<div class="mini-row muted">尚無責任學生</div>` : ""}
+          <p><span class="k">導師班</span>${
+            charge
+              ? escapeHtml(charge.homeroomClasses.join("、") || "無")
+              : "按左側載入"
+          }</p>
+          <p><span class="k">責任班</span>${
+            charge
+              ? escapeHtml(charge.counselorClasses.join("、") || "無")
+              : "按左側載入"
+          }</p>
+          <p><span class="k">責任學生</span>${charge ? charge.counselorStudents.length + " 人" : "—"}</p>
         </div>`;
     }
 
     function renderOverviewMode() {
       const classes = uniqueClassNames();
       const map = classAssignmentMap(classRows);
-      if (!classes.length) {
-        panelBody.innerHTML = `<div class="empty">尚無班級資料。</div>`;
-        sideSummary.innerHTML = `<div class="empty">—</div>`;
-        return;
-      }
-
       panelBody.innerHTML = `
         <div class="table-wrap">
           <table class="admin-table compact">
             <thead>
               <tr>
                 <th>班級</th>
-                <th>人數</th>
                 <th>導師</th>
                 <th>課程諮詢教師</th>
-                <th>個人覆寫</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
-              ${classes
-                .map((cn) => {
-                  const row = map.get(cn);
-                  const students = studentsOfClass(cn);
-                  const personal = students.filter((s) => s.counselorTeacherEmail).length;
-                  const missing =
-                    !row?.homeroomTeacherEmail || !row?.counselorTeacherEmail
-                      ? "is-warn-row"
-                      : "";
-                  return `<tr class="${missing}">
-                    <td><strong>${escapeHtml(cn)}</strong></td>
-                    <td>${students.length}</td>
-                    <td>${escapeHtml(row?.homeroomTeacherName || teacherNameOf(row?.homeroomTeacherEmail) || "—")}</td>
-                    <td>${escapeHtml(row?.counselorTeacherName || teacherNameOf(row?.counselorTeacherEmail) || "—")}</td>
-                    <td>${personal}</td>
-                    <td><button type="button" class="admin-btn ghost" data-goto-class="${escapeHtml(cn)}">編輯</button></td>
-                  </tr>`;
-                })
-                .join("")}
+              ${
+                classes
+                  .map((cn) => {
+                    const row = map.get(cn);
+                    const missing =
+                      !row?.homeroomTeacherEmail || !row?.counselorTeacherEmail ? "is-warn-row" : "";
+                    return `<tr class="${missing}">
+                      <td><strong>${escapeHtml(cn)}</strong></td>
+                      <td>${escapeHtml(row?.homeroomTeacherName || teacherLabel(row?.homeroomTeacherEmail))}</td>
+                      <td>${escapeHtml(row?.counselorTeacherName || teacherLabel(row?.counselorTeacherEmail))}</td>
+                      <td><button type="button" class="admin-btn ghost" data-goto-class="${escapeHtml(cn)}">編輯</button></td>
+                    </tr>`;
+                  })
+                  .join("") || `<tr><td colspan="4">尚無班級索引</td></tr>`
+              }
             </tbody>
           </table>
         </div>`;
-
       panelBody.querySelectorAll("[data-goto-class]").forEach((btn) => {
         btn.onclick = () => {
           selectedClass = btn.getAttribute("data-goto-class");
           setMode("class");
         };
       });
-
-      const unsetHomeroom = classes.filter((c) => !map.get(c)?.homeroomTeacherEmail).length;
-      const unsetCounselor = classes.filter((c) => !map.get(c)?.counselorTeacherEmail).length;
+      const unsetH = classes.filter((c) => !map.get(c)?.homeroomTeacherEmail).length;
+      const unsetC = classes.filter((c) => !map.get(c)?.counselorTeacherEmail).length;
       sideSummary.innerHTML = `
         <div class="summary-block">
           <h3>總覽摘要</h3>
-          <p><span class="k">班級總數</span>${classes.length}</p>
-          <p><span class="k">缺導師</span>${unsetHomeroom} 班</p>
-          <p><span class="k">缺課諮</span>${unsetCounselor} 班</p>
+          <p><span class="k">班級</span>${classes.length}</p>
+          <p><span class="k">缺導師</span>${unsetH} 班</p>
+          <p><span class="k">缺課諮</span>${unsetC} 班</p>
+          <p class="muted">本表只讀索引，未載入任何學生文件。</p>
         </div>`;
     }
 
@@ -1013,16 +941,39 @@
       btn.onclick = () => setMode(btn.getAttribute("data-mode"));
     });
 
+    async function rebuildMetaFromFullRoster() {
+      if (
+        !confirm(
+          "將暫時讀取全校名冊一次以重建索引，之後指派頁即可改用省額度摘要。確定？\n（日常請勿反覆執行）"
+        )
+      ) {
+        return;
+      }
+      try {
+        await requireAdmin();
+        setMsg("正在讀取全校名冊以重建索引…");
+        const rows = await listRoster();
+        const result = await mergeRosterMetaFromRows(rows, { replaceStaff: true });
+        await reloadMeta({ silent: true });
+        setMsg(`索引已重建：教師 ${result.staffCount}、班級 ${result.classCount}。之後請用「讀取摘要」。`);
+        renderAll();
+      } catch (e) {
+        setMsg(friendlyError(e), true);
+      }
+    }
+
     document.getElementById("btn-load").onclick = () =>
-      reload().catch((e) => setMsg(friendlyError(e), true));
+      reloadMeta().catch((e) => setMsg(friendlyError(e), true));
 
     if (isFirebaseConfigured()) {
       renderGate("loading");
       watchAuth(async (u) => {
         user = u;
         profile = null;
-        roster = [];
         classRows = [];
+        staffList = [];
+        classIndex = [];
+        studentsCache.clear();
         dataLoaded = false;
         updateStats();
         if (!user) {
@@ -1045,7 +996,7 @@
           console.error(e);
           renderAuth();
           renderGate("denied", `讀寫資料失敗：${e.code || ""} ${e.message || e}`);
-          setMsg(`讀寫資料失敗：${e.code || ""} ${e.message || e}`, true);
+          setMsg(friendlyError(e), true);
         }
       });
     } else {

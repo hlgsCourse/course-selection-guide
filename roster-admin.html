@@ -28,10 +28,10 @@
     <div class="admin-action-bar" id="action-bar" hidden>
       <div class="admin-action-inner">
         <div class="admin-action-copy">
-          <strong>被動載入資料</strong>
-          <span>為節省讀取流量，登入後請按右側按鈕再載入名冊。</span>
+          <strong>被動載入（耗額度）</strong>
+          <span>全校名冊一次讀取會消耗大量免費讀取額度；非必要勿反覆按下。指派頁請改用「讀取摘要」。</span>
         </div>
-        <button type="button" class="admin-btn primary admin-btn-load" id="btn-load">讀取資料</button>
+        <button type="button" class="admin-btn primary admin-btn-load" id="btn-load">讀取全校名冊</button>
       </div>
     </div>
     <div class="admin-status-bar" id="status-bar" hidden>
@@ -51,7 +51,7 @@
 
   <div class="admin-wrap" id="admin-app" hidden>
     <section class="admin-hero">
-      <p>在此維護可登入本系統的師生名單。學生／老師首次用學校 Google 帳號登入時，會依「電子郵件」對應班級與身分。僅<strong>系統管理員</strong>可新增或修改。</p>
+      <p>在此維護可登入本系統的師生名單。學生／老師首次用學校 Google 帳號登入時，會依「電子郵件」對應班級與身分。僅<strong>系統管理員</strong>可新增或修改。批次匯入結束會更新索引（供指派頁省額度讀取），請避免頻繁「讀取全校名冊」。</p>
     </section>
 
     <section class="stat-grid" aria-label="名冊統計">
@@ -193,6 +193,7 @@
       upsertRosterEntry,
       listRoster,
       deleteRosterEntry,
+      mergeRosterMetaFromRows,
     } from "./js/firebase-app.js";
 
     const authBar = document.getElementById("auth-bar");
@@ -690,7 +691,7 @@
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = "讀取資料";
+          btn.textContent = "讀取全校名冊";
         }
       }
     }
@@ -730,7 +731,7 @@
         await requireAdmin();
         const email = document.getElementById("email").value.trim();
         if (!email) throw new Error("請填寫學校電子郵件。");
-        await upsertRosterEntry({
+        const entry = {
           email,
           role: document.getElementById("role").value,
           className: document.getElementById("className").value.trim(),
@@ -738,8 +739,9 @@
           cohort: document.getElementById("cohort").value.trim(),
           studentNo: document.getElementById("studentNo").value.trim(),
           displayName: document.getElementById("displayName").value.trim(),
-        });
-        setMsg("已儲存這筆名冊。");
+        };
+        await upsertRosterEntry(entry, { touchMeta: true });
+        setMsg("已儲存這筆名冊（並更新索引）。");
         if (rosterLoaded) await reload({ silent: true });
       } catch (e) {
         setMsg(e.message || String(e), true);
@@ -808,6 +810,7 @@
 
         let n = 0;
         let skipped = 0;
+        const imported = [];
         for (const line of dataLines) {
           const row = parseCsvLine(line);
           if (!row?.email || !String(row.email).includes("@")) {
@@ -815,7 +818,10 @@
             continue;
           }
           const role = ["student", "teacher", "admin"].includes(row.role) ? row.role : "student";
-          await upsertRosterEntry({ ...row, role });
+          const entry = { ...row, role };
+          // 匯入過程不逐筆碰 meta，結束後一次合併索引，避免讀取爆炸
+          await upsertRosterEntry(entry, { touchMeta: false });
+          imported.push(entry);
           n += 1;
           if (n % 10 === 0) setCsvMsg(`已寫入 ${n} / ${dataLines.length} 筆…`);
         }
@@ -826,12 +832,15 @@
           );
         }
 
+        setCsvMsg(`寫入完成，正在合併索引（不重掃全校）…`);
+        await mergeRosterMetaFromRows(imported);
+
         if (rosterLoaded) {
-          setCsvMsg(`批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}。`);
+          setCsvMsg(`批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}，索引已更新。`);
           await reload({ silent: true });
         } else {
           setCsvMsg(
-            `批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}。若要在左側查看，請按「讀取資料」。`
+            `批次匯入完成：成功 ${n} 筆${skipped ? `，略過 ${skipped} 行` : ""}，索引已更新。若要在左側查看，請按「讀取全校名冊」（會耗額度）。`
           );
         }
       } catch (e) {

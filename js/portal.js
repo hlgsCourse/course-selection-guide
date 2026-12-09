@@ -13,10 +13,8 @@ import {
   submitStreamIntent,
   submitQuiz,
   submitReflection,
-  listRoster,
-  buildClassAssignmentsFromRoster,
   resolveStudentTeachers,
-  resolveTeacherCharge,
+  loadTeacherCharge,
   CHECKPOINTS,
 } from "./firebase-app.js";
 
@@ -348,8 +346,17 @@ function renderCheckpoints() {
         }</p>
       </li>`
       : careLoading
-        ? `<li class="checkpoint-item"><div class="checkpoint-item-head"><strong>責任名單</strong><span class="cp-badge wait">載入中</span></div><p>正在讀取導師班／責任班級／責任學生…</p></li>`
-        : `<li class="checkpoint-item"><div class="checkpoint-item-head"><strong>責任名單</strong><span class="cp-badge">尚未載入</span></div><p>若剛完成指派，重新整理頁面後即可看到最新名單。</p></li>`;
+        ? `<li class="checkpoint-item"><div class="checkpoint-item-head"><strong>責任名單</strong><span class="cp-badge wait">載入中</span></div><p>正在依索引查詢（不讀全校）…</p></li>`
+        : `<li class="checkpoint-item staff-entry">
+        <div class="checkpoint-item-head">
+          <strong>我的帶班與責任名單</strong>
+          <span class="cp-badge">按需載入</span>
+        </div>
+        <p>為節省 Firebase 免費額度，登入後不會自動讀取全校資料。需要時再載入你的導師班／責任班／責任學生。</p>
+        <div class="checkpoint-actions">
+          <button type="button" class="auth-btn primary" id="btn-load-my-charge">載入我的責任名單</button>
+        </div>
+      </li>`;
     list.innerHTML = `
       <li class="checkpoint-item staff-entry">
         <div class="checkpoint-item-head">
@@ -393,6 +400,22 @@ function renderCheckpoints() {
         </div>
         <p>學生登入後會依序完成閱讀確認、學分試算、選組意向、測驗與課諮反思；需批改的項目會出現在「作業批改」佇列。</p>
       </li>`;
+    $("btn-load-my-charge")?.addEventListener("click", async () => {
+      careLoading = true;
+      renderCheckpoints();
+      try {
+        teacherCharge = await loadTeacherCharge(
+          currentProfile.email || currentUser?.email
+        );
+      } catch (err) {
+        console.warn(err);
+        setStatus(err.message || String(err), true);
+        teacherCharge = null;
+      } finally {
+        careLoading = false;
+        renderCheckpoints();
+      }
+    });
     return;
   }
 
@@ -469,17 +492,10 @@ async function loadCareInfo() {
   careLoading = true;
   try {
     if (currentProfile.role === "student") {
-      // 學生只能讀自己名冊／profile，整班導師與課諮已同步寫在個人欄位
+      // 學生只讀自己 profile／名冊欄位，不另查全校
       studentCare = resolveStudentTeachers(currentProfile, null);
-    } else if (isStaffRole(currentProfile.role)) {
-      const rosterRows = await listRoster();
-      const classRows = buildClassAssignmentsFromRoster(rosterRows);
-      teacherCharge = resolveTeacherCharge(
-        currentProfile.email || currentUser?.email,
-        rosterRows,
-        classRows
-      );
     }
+    // 教師責任名單改為按需載入（見 renderCheckpoints 按鈕），避免登入就消耗讀取額度
   } catch (err) {
     console.warn("loadCareInfo failed:", err);
     studentCare = null;
