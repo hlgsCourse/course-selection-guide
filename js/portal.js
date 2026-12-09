@@ -13,6 +13,12 @@ import {
   submitStreamIntent,
   submitQuiz,
   submitReflection,
+  getClassAssignment,
+  listRoster,
+  listClassAssignments,
+  classAssignmentMap,
+  resolveStudentTeachers,
+  resolveTeacherCharge,
   CHECKPOINTS,
 } from "./firebase-app.js";
 
@@ -47,6 +53,9 @@ let progressMap = {};
 let studentView = "tasks"; // tasks | grades
 let portalCollapsed = sessionStorage.getItem("cpPortalCollapsed") === "1";
 let portalUiBound = false;
+let studentCare = null; // { homeroom..., counselor... }
+let teacherCharge = null; // { homeroomClasses, counselorClasses, counselorStudents }
+let careLoading = false;
 
 function $(id) {
   return document.getElementById(id);
@@ -312,11 +321,37 @@ function renderCheckpoints() {
     if (panelTitle) panelTitle.textContent = "教師／管理員工作台";
     if (panelLead) {
       panelLead.textContent = isAdmin
-        ? "你目前以管理員身分登入。請由此進入作業批改或名冊管理後台。"
-        : "你目前以教師身分登入。請由此進入作業批改後台，審核學生送出的檢核作業。";
+        ? "你目前以管理員身分登入。請由此進入作業批改、名冊或導師／課諮指派後台。"
+        : "你目前以教師身分登入。請由此進入作業批改後台，並查看你的責任班級／責任學生。";
     }
     list.hidden = false;
     if (grades) grades.hidden = true;
+    const charge = teacherCharge;
+    const chargeHtml = charge
+      ? `<li class="checkpoint-item staff-entry">
+        <div class="checkpoint-item-head">
+          <strong>我的帶班與責任名單</strong>
+          <span class="cp-badge ok">已載入</span>
+        </div>
+        <p>導師班：${escapeHtml(charge.homeroomClasses.join("、") || "無")}</p>
+        <p>責任班級：${escapeHtml(charge.counselorClasses.join("、") || "無")}</p>
+        <p>責任學生：${charge.counselorStudents.length} 人${
+          charge.counselorStudents.length
+            ? "（" +
+              escapeHtml(
+                charge.counselorStudents
+                  .slice(0, 8)
+                  .map((s) => `${s.className} ${s.displayName}`)
+                  .join("、")
+              ) +
+              (charge.counselorStudents.length > 8 ? "…" : "") +
+              "）"
+            : ""
+        }</p>
+      </li>`
+      : careLoading
+        ? `<li class="checkpoint-item"><div class="checkpoint-item-head"><strong>責任名單</strong><span class="cp-badge wait">載入中</span></div><p>正在讀取導師班／責任班級／責任學生…</p></li>`
+        : `<li class="checkpoint-item"><div class="checkpoint-item-head"><strong>責任名單</strong><span class="cp-badge">尚未載入</span></div><p>若剛完成指派，重新整理頁面後即可看到最新名單。</p></li>`;
     list.innerHTML = `
       <li class="checkpoint-item staff-entry">
         <div class="checkpoint-item-head">
@@ -328,6 +363,7 @@ function renderCheckpoints() {
           <a class="auth-btn primary" href="teacher-review.html">前往作業批改 →</a>
         </div>
       </li>
+      ${chargeHtml}
       ${
         isAdmin
           ? `<li class="checkpoint-item staff-entry">
@@ -338,6 +374,16 @@ function renderCheckpoints() {
         <p>維護師生登入名冊（匯入 CSV、新增／修改身分與班級）。</p>
         <div class="checkpoint-actions">
           <a class="auth-btn primary" href="roster-admin.html">前往名冊管理 →</a>
+        </div>
+      </li>
+      <li class="checkpoint-item staff-entry">
+        <div class="checkpoint-item-head">
+          <strong>導師／課諮指派</strong>
+          <span class="cp-badge ok">僅管理員</span>
+        </div>
+        <p>整班或單一指定導師與課程諮詢教師，亦可依教師一次設定責任班／責任學生。</p>
+        <div class="checkpoint-actions">
+          <a class="auth-btn primary" href="assignment-admin.html">前往指派設定 →</a>
         </div>
       </li>`
           : ""
@@ -374,7 +420,22 @@ function renderCheckpoints() {
     grades.innerHTML = "";
   }
 
-  list.innerHTML = CHECKPOINTS.map((cp, index) => {
+  const careCard = studentCare
+    ? `<li class="checkpoint-item staff-entry">
+        <div class="checkpoint-item-head">
+          <strong>我的教師</strong>
+          <span class="cp-badge ok">${escapeHtml(currentProfile?.className || "班級")}</span>
+        </div>
+        <p>導師：${escapeHtml(studentCare.homeroomTeacherName || studentCare.homeroomTeacherEmail || "尚未指定")}</p>
+        <p>責任教師：${escapeHtml(studentCare.counselorTeacherName || studentCare.counselorTeacherEmail || "尚未指定")}</p>
+      </li>`
+    : careLoading
+      ? `<li class="checkpoint-item"><div class="checkpoint-item-head"><strong>我的教師</strong><span class="cp-badge wait">載入中</span></div></li>`
+      : "";
+
+  list.innerHTML =
+    careCard +
+    CHECKPOINTS.map((cp, index) => {
     const state = resolveItemState(cp, index);
     const label = STATUS_LABEL[state.status] || STATUS_LABEL.open;
     const lockedCls = state.locked ? "locked" : "";
@@ -401,6 +462,45 @@ function renderCheckpoints() {
     box.innerHTML = actionHtml(cp, state);
     bindActions(cp);
   });
+}
+
+async function loadCareInfo() {
+  studentCare = null;
+  teacherCharge = null;
+  if (!currentProfile || currentProfile.role === "pending") return;
+  careLoading = true;
+  try {
+    if (currentProfile.role === "student") {
+      const classRow = currentProfile.className
+        ? await getClassAssignment(currentProfile.className)
+        : null;
+      const classMap = classAssignmentMap(classRow ? [classRow] : []);
+      studentCare = resolveStudentTeachers(
+        {
+          className: currentProfile.className || "",
+          counselorTeacherEmail: currentProfile.counselorTeacherEmail || "",
+          counselorTeacherName: currentProfile.counselorTeacherName || "",
+        },
+        classMap
+      );
+    } else if (isStaffRole(currentProfile.role)) {
+      const [rosterRows, classRows] = await Promise.all([
+        listRoster(),
+        listClassAssignments(),
+      ]);
+      teacherCharge = resolveTeacherCharge(
+        currentProfile.email || currentUser?.email,
+        rosterRows,
+        classRows
+      );
+    }
+  } catch (err) {
+    console.warn("loadCareInfo failed:", err);
+    studentCare = null;
+    teacherCharge = null;
+  } finally {
+    careLoading = false;
+  }
 }
 
 function actionHtml(cp, state) {
@@ -524,6 +624,9 @@ async function onLogout() {
     currentUser = null;
     currentProfile = null;
     progressMap = {};
+    studentCare = null;
+    teacherCharge = null;
+    careLoading = false;
     studentView = "tasks";
     renderAuthBar();
     renderCheckpoints();
@@ -537,6 +640,9 @@ async function handleUser(user) {
   if (!user) {
     currentProfile = null;
     progressMap = {};
+    studentCare = null;
+    teacherCharge = null;
+    careLoading = false;
     renderAuthBar();
     renderCheckpoints();
     return;
@@ -551,6 +657,8 @@ async function handleUser(user) {
     currentUser = null;
     currentProfile = null;
     progressMap = {};
+    studentCare = null;
+    teacherCharge = null;
     renderAuthBar();
     renderCheckpoints();
     setStatus(
@@ -570,6 +678,8 @@ async function handleUser(user) {
     }
     renderAuthBar();
     renderCheckpoints();
+    await loadCareInfo();
+    renderCheckpoints();
     if (currentProfile?.role === "pending") {
       setStatus(
         `已登入：${user.email}。此信箱尚未出現在名冊，請待課諮／教務匯入後再重新整理。`
@@ -586,6 +696,8 @@ async function handleUser(user) {
       className: "",
     };
     progressMap = {};
+    studentCare = null;
+    teacherCharge = null;
     // 仍顯示已登入帳號，避免又看起來像「跳回 Google 登入」
     renderAuthBar();
     renderCheckpoints();

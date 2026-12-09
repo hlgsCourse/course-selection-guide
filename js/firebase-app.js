@@ -90,6 +90,8 @@ export async function ensureProfile(user) {
   let seatNo = "";
   let cohort = "";
   let studentNo = "";
+  let counselorTeacherEmail = "";
+  let counselorTeacherName = "";
   let displayName = user.displayName || "";
 
   if (roster) {
@@ -98,6 +100,8 @@ export async function ensureProfile(user) {
     seatNo = roster.seatNo || "";
     cohort = roster.cohort || "";
     studentNo = roster.studentNo || "";
+    counselorTeacherEmail = normalizeEmail(roster.counselorTeacherEmail) || "";
+    counselorTeacherName = String(roster.counselorTeacherName || "").trim();
     displayName = roster.displayName || displayName;
   } else if (bootstrapAdminEmails.map(normalizeEmail).includes(email)) {
     role = "admin";
@@ -113,6 +117,8 @@ export async function ensureProfile(user) {
     seatNo,
     cohort,
     studentNo,
+    counselorTeacherEmail,
+    counselorTeacherName,
     updatedAt: serverTimestamp(),
   };
 
@@ -132,6 +138,8 @@ export async function ensureProfile(user) {
       patch.seatNo = seatNo;
       patch.cohort = cohort;
       patch.studentNo = studentNo;
+      patch.counselorTeacherEmail = counselorTeacherEmail;
+      patch.counselorTeacherName = counselorTeacherName;
     }
     await updateDoc(profileRef, patch);
   }
@@ -302,16 +310,39 @@ export async function reviewProgress(progressId, reviewerUid, decision, comment)
 export async function upsertRosterEntry(entry) {
   const { db } = getFirebase();
   const id = normalizeEmail(entry.email);
+  const body = {
+    email: id,
+    role: entry.role || "student",
+    className: entry.className || "",
+    seatNo: entry.seatNo || "",
+    cohort: entry.cohort || "",
+    studentNo: entry.studentNo || "",
+    displayName: entry.displayName || "",
+    updatedAt: serverTimestamp(),
+  };
+  // 僅在明確傳入時更新個人課諮指定，避免一般名冊儲存蓋掉既有指派
+  if (Object.prototype.hasOwnProperty.call(entry, "counselorTeacherEmail")) {
+    body.counselorTeacherEmail = normalizeEmail(entry.counselorTeacherEmail) || "";
+  }
+  await setDoc(doc(db, "roster", id), body, { merge: true });
+}
+
+/** 只寫入個人課程諮詢教師，不改動其他名冊欄位 */
+export async function patchRosterCounselor(
+  studentEmail,
+  counselorTeacherEmail,
+  counselorTeacherName = ""
+) {
+  const { db } = getFirebase();
+  const id = normalizeEmail(studentEmail);
+  if (!id) throw new Error("缺少學生電子郵件。");
+  const counselor = normalizeEmail(counselorTeacherEmail) || "";
   await setDoc(
     doc(db, "roster", id),
     {
       email: id,
-      role: entry.role || "student",
-      className: entry.className || "",
-      seatNo: entry.seatNo || "",
-      cohort: entry.cohort || "",
-      studentNo: entry.studentNo || "",
-      displayName: entry.displayName || "",
+      counselorTeacherEmail: counselor,
+      counselorTeacherName: counselor ? String(counselorTeacherName || "").trim() : "",
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -337,6 +368,189 @@ export async function listRoster() {
 export async function deleteRosterEntry(email) {
   const { db } = getFirebase();
   await deleteDoc(doc(db, "roster", normalizeEmail(email)));
+}
+
+/** 班級層級：導師 + 課程諮詢教師（整班預設） */
+export async function listClassAssignments() {
+  const { db } = getFirebase();
+  const snap = await getDocs(collection(db, "classes"));
+  const rows = [];
+  snap.forEach((d) => rows.push({ id: d.id, ...d.data() }));
+  rows.sort((a, b) =>
+    String(a.className || a.id || "").localeCompare(String(b.className || b.id || ""), "zh-Hant", {
+      numeric: true,
+    })
+  );
+  return rows;
+}
+
+export async function upsertClassAssignment(entry) {
+  const { db } = getFirebase();
+  const className = String(entry.className || "").trim();
+  if (!/^\d{3}$/.test(className)) {
+    throw new Error("班級代碼須為三碼數字（例：101）。");
+  }
+  const body = {
+    className,
+    updatedAt: serverTimestamp(),
+  };
+  if (Object.prototype.hasOwnProperty.call(entry, "homeroomTeacherEmail")) {
+    const email = normalizeEmail(entry.homeroomTeacherEmail) || "";
+    body.homeroomTeacherEmail = email;
+    body.homeroomTeacherName = email
+      ? String(entry.homeroomTeacherName || "").trim()
+      : "";
+  }
+  if (Object.prototype.hasOwnProperty.call(entry, "counselorTeacherEmail")) {
+    const email = normalizeEmail(entry.counselorTeacherEmail) || "";
+    body.counselorTeacherEmail = email;
+    body.counselorTeacherName = email
+      ? String(entry.counselorTeacherName || "").trim()
+      : "";
+  }
+  await setDoc(doc(db, "classes", className), body, { merge: true });
+}
+
+export async function deleteClassAssignment(className) {
+  const { db } = getFirebase();
+  const id = String(className || "").trim();
+  if (!id) return;
+  await deleteDoc(doc(db, "classes", id));
+}
+
+/** 單一學生指定／清除課程諮詢教師 */
+export async function setStudentCounselor(
+  studentEmail,
+  counselorTeacherEmail,
+  counselorTeacherName = ""
+) {
+  await patchRosterCounselor(
+    studentEmail,
+    counselorTeacherEmail || "",
+    counselorTeacherName || ""
+  );
+}
+
+/**
+ * 將整班學生的個人課諮指定設為同一位教師。
+ * overwriteIndividual=false 時，僅填補尚未個人指定的學生。
+ */
+export async function assignCounselorToClassStudents(
+  className,
+  counselorTeacherEmail,
+  { overwriteIndividual = true, rosterRows = null, counselorTeacherName = "" } = {}
+) {
+  const rows = rosterRows || (await listRoster());
+  const targetClass = String(className || "").trim();
+  const counselor = normalizeEmail(counselorTeacherEmail) || "";
+  const students = rows.filter(
+    (r) => r.role === "student" && String(r.className || "").trim() === targetClass
+  );
+  let updated = 0;
+  let skipped = 0;
+  for (const s of students) {
+    const existing = normalizeEmail(s.counselorTeacherEmail);
+    if (!overwriteIndividual && existing) {
+      skipped += 1;
+      continue;
+    }
+    if (existing === counselor && String(s.counselorTeacherName || "") === String(counselorTeacherName || "")) {
+      skipped += 1;
+      continue;
+    }
+    await setStudentCounselor(s.email, counselor, counselorTeacherName);
+    updated += 1;
+  }
+  return { total: students.length, updated, skipped };
+}
+
+export function classAssignmentMap(classRows) {
+  const map = new Map();
+  (classRows || []).forEach((row) => {
+    const key = String(row.className || row.id || "").trim();
+    if (key) map.set(key, row);
+  });
+  return map;
+}
+
+export function teacherDirectory(rosterRows) {
+  const map = new Map();
+  (rosterRows || [])
+    .filter((r) => r.role === "teacher" || r.role === "admin")
+    .forEach((r) => {
+      const email = normalizeEmail(r.email);
+      if (!email) return;
+      map.set(email, {
+        email,
+        displayName: r.displayName || email,
+        role: r.role,
+      });
+    });
+  return map;
+}
+
+/** 解析學生實際導師／課諮：個人指定優先於整班預設 */
+export function resolveStudentTeachers(student, classMap) {
+  const className = String(student?.className || "").trim();
+  const classRow = classMap?.get?.(className) || null;
+  const homeroomTeacherEmail = normalizeEmail(classRow?.homeroomTeacherEmail);
+  const classCounselor = normalizeEmail(classRow?.counselorTeacherEmail);
+  const personalCounselor = normalizeEmail(student?.counselorTeacherEmail);
+  const counselorSource = personalCounselor ? "student" : classCounselor ? "class" : "";
+  return {
+    className,
+    homeroomTeacherEmail,
+    homeroomTeacherName: String(classRow?.homeroomTeacherName || "").trim(),
+    counselorTeacherEmail: personalCounselor || classCounselor,
+    counselorTeacherName: personalCounselor
+      ? String(student?.counselorTeacherName || "").trim()
+      : String(classRow?.counselorTeacherName || "").trim(),
+    counselorSource,
+  };
+}
+
+export async function getClassAssignment(className) {
+  const { db } = getFirebase();
+  const id = String(className || "").trim();
+  if (!id) return null;
+  const snap = await getDoc(doc(db, "classes", id));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+/** 依教師信箱彙整導師班級、責任班級、責任學生 */
+export function resolveTeacherCharge(teacherEmail, rosterRows, classRows) {
+  const email = normalizeEmail(teacherEmail);
+  const classMap = classAssignmentMap(classRows);
+  const homeroomClasses = [];
+  const counselorClasses = [];
+  (classRows || []).forEach((c) => {
+    const cn = String(c.className || c.id || "").trim();
+    if (!cn) return;
+    if (normalizeEmail(c.homeroomTeacherEmail) === email) homeroomClasses.push(cn);
+    if (normalizeEmail(c.counselorTeacherEmail) === email) counselorClasses.push(cn);
+  });
+  const counselorStudents = [];
+  (rosterRows || [])
+    .filter((r) => r.role === "student")
+    .forEach((s) => {
+      const resolved = resolveStudentTeachers(s, classMap);
+      if (resolved.counselorTeacherEmail !== email) return;
+      counselorStudents.push({
+        email: normalizeEmail(s.email),
+        displayName: s.displayName || s.email,
+        className: resolved.className,
+        seatNo: s.seatNo || "",
+        source: resolved.counselorSource,
+      });
+    });
+  homeroomClasses.sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
+  counselorClasses.sort((a, b) => a.localeCompare(b, "zh-Hant", { numeric: true }));
+  counselorStudents.sort((a, b) => {
+    const c = String(a.className).localeCompare(String(b.className), "zh-Hant", { numeric: true });
+    if (c !== 0) return c;
+    return String(a.displayName).localeCompare(String(b.displayName), "zh-Hant");
+  });
+  return { homeroomClasses, counselorClasses, counselorStudents };
 }
 
 export { CHECKPOINTS };
