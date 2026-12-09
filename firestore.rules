@@ -42,12 +42,6 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // 班級導師／課程諮詢教師指派（整班預設）
-    match /classes/{className} {
-      allow read: if signedIn();
-      allow write: if isAdmin();
-    }
-
     match /profiles/{uid} {
       allow read: if isOwner(uid) || isStaff();
       allow create: if isOwner(uid)

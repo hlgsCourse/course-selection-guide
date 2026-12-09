@@ -13,10 +13,8 @@ import {
   submitStreamIntent,
   submitQuiz,
   submitReflection,
-  getClassAssignment,
   listRoster,
-  listClassAssignments,
-  classAssignmentMap,
+  buildClassAssignmentsFromRoster,
   resolveStudentTeachers,
   resolveTeacherCharge,
   CHECKPOINTS,
@@ -471,23 +469,11 @@ async function loadCareInfo() {
   careLoading = true;
   try {
     if (currentProfile.role === "student") {
-      const classRow = currentProfile.className
-        ? await getClassAssignment(currentProfile.className)
-        : null;
-      const classMap = classAssignmentMap(classRow ? [classRow] : []);
-      studentCare = resolveStudentTeachers(
-        {
-          className: currentProfile.className || "",
-          counselorTeacherEmail: currentProfile.counselorTeacherEmail || "",
-          counselorTeacherName: currentProfile.counselorTeacherName || "",
-        },
-        classMap
-      );
+      // 學生只能讀自己名冊／profile，整班導師與課諮已同步寫在個人欄位
+      studentCare = resolveStudentTeachers(currentProfile, null);
     } else if (isStaffRole(currentProfile.role)) {
-      const [rosterRows, classRows] = await Promise.all([
-        listRoster(),
-        listClassAssignments(),
-      ]);
+      const rosterRows = await listRoster();
+      const classRows = buildClassAssignmentsFromRoster(rosterRows);
       teacherCharge = resolveTeacherCharge(
         currentProfile.email || currentUser?.email,
         rosterRows,

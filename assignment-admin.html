@@ -107,7 +107,7 @@
       signOutUser,
       ensureProfile,
       listRoster,
-      listClassAssignments,
+      buildClassAssignmentsFromRoster,
       upsertClassAssignment,
       setStudentCounselor,
       assignCounselorToClassStudents,
@@ -373,9 +373,8 @@
       }
       try {
         if (!silent) setMsg("正在讀取名冊與班級指派…");
-        const [rosterData, classData] = await Promise.all([listRoster(), listClassAssignments()]);
-        roster = rosterData;
-        classRows = classData;
+        roster = await listRoster();
+        classRows = buildClassAssignmentsFromRoster(roster);
         dataLoaded = true;
         const classes = uniqueClassNames();
         if (!selectedClass && classes.length) selectedClass = classes[0];
@@ -505,13 +504,16 @@
         const counselorTeacherEmail = document.getElementById("class-counselor").value;
         const writeStudents = document.getElementById("class-write-students").checked;
         const overwrite = document.getElementById("class-overwrite").checked;
-        await upsertClassAssignment({
-          className,
-          homeroomTeacherEmail,
-          homeroomTeacherName: teacherNameOf(homeroomTeacherEmail),
-          counselorTeacherEmail,
-          counselorTeacherName: teacherNameOf(counselorTeacherEmail),
-        });
+        await upsertClassAssignment(
+          {
+            className,
+            homeroomTeacherEmail,
+            homeroomTeacherName: teacherNameOf(homeroomTeacherEmail),
+            counselorTeacherEmail,
+            counselorTeacherName: teacherNameOf(counselorTeacherEmail),
+          },
+          { rosterRows: roster }
+        );
         let extra = "";
         if (writeStudents) {
           const result = await assignCounselorToClassStudents(className, counselorTeacherEmail, {
@@ -526,7 +528,7 @@
         selectedClass = className;
         renderAll();
       } catch (e) {
-        setMsg(e.message || String(e), true);
+        setMsg(friendlyError(e), true);
       }
     }
 
@@ -534,18 +536,30 @@
       if (!confirm(`確定清除 ${selectedClass} 班的導師與課諮整班設定？\n（不會自動清除學生個人覆寫）`)) return;
       try {
         await requireAdmin();
-        await upsertClassAssignment({
-          className: selectedClass,
-          homeroomTeacherEmail: "",
-          homeroomTeacherName: "",
-          counselorTeacherEmail: "",
-          counselorTeacherName: "",
-        });
+        await upsertClassAssignment(
+          {
+            className: selectedClass,
+            homeroomTeacherEmail: "",
+            homeroomTeacherName: "",
+            counselorTeacherEmail: "",
+            counselorTeacherName: "",
+          },
+          { rosterRows: roster }
+        );
         setMsg(`已清除 ${selectedClass} 班整班指派。`);
         await reload({ silent: true });
       } catch (e) {
-        setMsg(e.message || String(e), true);
+        setMsg(friendlyError(e), true);
       }
+    }
+
+    function friendlyError(e) {
+      const code = e?.code || "";
+      const raw = e?.message || String(e);
+      if (code === "permission-denied" || /Missing or insufficient permissions/i.test(raw)) {
+        return "權限不足：請確認此帳號在名冊中為管理員，且可讀取名冊。若名冊管理可正常讀取，請重新整理後再試。";
+      }
+      return raw;
     }
 
     function renderStudentMode() {
@@ -865,13 +879,20 @@
               changed = true;
             }
 
-            if (changed) await upsertClassAssignment(patch);
+            if (changed) {
+              await upsertClassAssignment(patch, { rosterRows: roster });
+              // 每次寫入後重載名冊，避免後續班級覆寫先前教師清單
+              roster = await listRoster();
+              classRows = buildClassAssignmentsFromRoster(roster);
+            }
             if (syncStudents && wantCounselor) {
               await assignCounselorToClassStudents(cn, teacherEmail, {
                 overwriteIndividual: true,
                 rosterRows: roster,
                 counselorTeacherName: teacherName,
               });
+              roster = await listRoster();
+              classRows = buildClassAssignmentsFromRoster(roster);
             }
           }
 
@@ -900,7 +921,7 @@
           selectedTeacherEmail = teacherEmail;
           await reload({ silent: true });
         } catch (e) {
-          setMsg(e.message || String(e), true);
+          setMsg(friendlyError(e), true);
         }
       };
 
@@ -993,7 +1014,7 @@
     });
 
     document.getElementById("btn-load").onclick = () =>
-      reload().catch((e) => setMsg(e.message || String(e), true));
+      reload().catch((e) => setMsg(friendlyError(e), true));
 
     if (isFirebaseConfigured()) {
       renderGate("loading");
