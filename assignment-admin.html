@@ -28,8 +28,8 @@
     <div class="admin-action-bar" id="action-bar" hidden>
       <div class="admin-action-inner">
         <div class="admin-action-copy">
-          <strong>省額度載入（僅讀摘要）</strong>
-          <span>只讀取 3 份索引，不載入全校名冊。選定班級／教師後才查該範圍資料。</span>
+          <strong>省額度載入</strong>
+          <span>「批次指定」可直接上傳、不必先讀。其他分頁按右側讀取 3 份索引；選定班級後才查該班。</span>
         </div>
         <button type="button" class="admin-btn primary admin-btn-load" id="btn-load">讀取摘要</button>
       </div>
@@ -62,7 +62,8 @@
     </section>
 
     <div class="mode-tabs" role="tablist" aria-label="快速設定模式">
-      <button type="button" class="mode-tab active" data-mode="class" role="tab" aria-selected="true">整班指定</button>
+      <button type="button" class="mode-tab active" data-mode="batch" role="tab" aria-selected="true">批次指定</button>
+      <button type="button" class="mode-tab" data-mode="class" role="tab" aria-selected="false">整班指定</button>
       <button type="button" class="mode-tab" data-mode="student" role="tab" aria-selected="false">單一學生</button>
       <button type="button" class="mode-tab" data-mode="teacher" role="tab" aria-selected="false">單一教師</button>
       <button type="button" class="mode-tab" data-mode="overview" role="tab" aria-selected="false">總覽表</button>
@@ -120,6 +121,7 @@
       loadTeacherCharge,
       listRoster,
       mergeRosterMetaFromRows,
+      batchApplyClassAssignments,
     } from "./js/firebase-app.js";
 
     const authBar = document.getElementById("auth-bar");
@@ -144,16 +146,21 @@
     let classIndex = [];
     let dataLoaded = false;
     let toastTimer = null;
-    let mode = "class";
+    let mode = "batch";
     let selectedClass = "";
     let selectedStudentEmail = "";
     let selectedTeacherEmail = "";
     /** @type {Map<string, any[]>} */
     const studentsCache = new Map();
+    let batchVerification = null;
 
     const ROLE_ZH = { student: "學生", teacher: "教師", admin: "管理員" };
     const ALLOWED_ROLES = ["admin"];
     const MODE_META = {
+      batch: {
+        title: "批次指定",
+        lead: "三欄檔案上傳即可寫入，不必先讀全校；完成後只核對檔案內班級。",
+      },
       class: {
         title: "整班指定",
         lead: "先選班級再載入該班學生（不讀其他班）。",
@@ -260,7 +267,11 @@
 
     function unlockApp() {
       setLocked(false);
-      setMsg(`已登入：${user.email}（管理員）。請按「讀取摘要」（約 3 次讀取，不含全校名冊）。`);
+      setMsg(
+        `已登入：${user.email}（管理員）。可直接使用「批次指定」上傳三欄檔案；其他分頁請先按「讀取摘要」。`
+      );
+      panelTitle.textContent = MODE_META.batch.title;
+      panelLead.textContent = MODE_META.batch.lead;
       renderAll();
     }
 
@@ -423,8 +434,13 @@
 
     function renderAll() {
       updateStats();
+      // 批次指定可不先讀摘要；其他模式仍需摘要
+      if (mode === "batch") {
+        renderBatchMode();
+        return;
+      }
       if (!dataLoaded) {
-        panelBody.innerHTML = `<div class="empty">尚未讀取摘要。請按頂部「讀取摘要」。</div>`;
+        panelBody.innerHTML = `<div class="empty">尚未讀取摘要。請按頂部「讀取摘要」。若要批次匯入，可切換「批次指定」，不必先讀全校。</div>`;
         sideSummary.innerHTML = `<div class="empty">尚未載入資料。</div>`;
         return;
       }
@@ -432,6 +448,164 @@
       else if (mode === "student") renderStudentMode();
       else if (mode === "teacher") renderTeacherMode();
       else renderOverviewMode();
+    }
+
+    function renderBatchMode() {
+      const sample =
+        "班級,導師,課程諮詢教師\n101,王小華,li@gms.hlgs.hlc.edu.tw\n102,t002@gms.hlgs.hlc.edu.tw,陳美玲";
+      panelBody.innerHTML = `
+        <div class="hint-box">
+          欄位固定 3 個：<code>班級</code>、<code>導師</code>、<code>課程諮詢教師</code>。
+          教師可填<strong>姓名</strong>或<strong>電子郵件</strong>（姓名須能在教師目錄唯一對應）。
+          <br/>不需先按「讀取摘要」或讀取全校名冊；寫入時只讀教師目錄＋班級索引，再核對檔案內各班。
+        </div>
+        <div class="field">
+          <label for="batch-file">上傳 CSV／TXT（可選）</label>
+          <input id="batch-file" type="file" accept=".csv,.txt,text/csv,text/plain" />
+        </div>
+        <div class="field">
+          <label for="batch-csv">或直接貼上內容</label>
+          <textarea id="batch-csv" placeholder="${escapeHtml(sample)}"></textarea>
+        </div>
+        <label class="check-line">
+          <input type="checkbox" id="batch-sync-students" checked />
+          寫入後同步該班學生身上的導師／班級課諮欄位（只讀檔案內班級）
+        </label>
+        <div class="toolbar">
+          <button type="button" class="admin-btn primary" id="btn-batch-apply">開始批次寫入並核對</button>
+          <button type="button" class="admin-btn ghost" id="btn-batch-sample">填入範例</button>
+        </div>
+        <div id="batch-result"></div>`;
+
+      document.getElementById("btn-batch-sample").onclick = () => {
+        document.getElementById("batch-csv").value = sample;
+        setMsg("已填入範例，請改成實際班級與教師後再寫入。");
+      };
+
+      document.getElementById("batch-file").onchange = async (ev) => {
+        const file = ev.target.files?.[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          document.getElementById("batch-csv").value = text;
+          setMsg(`已載入檔案「${file.name}」（尚未寫入）。`);
+        } catch (e) {
+          setMsg(friendlyError(e), true);
+        }
+      };
+
+      document.getElementById("btn-batch-apply").onclick = onBatchApply;
+
+      if (batchVerification) {
+        renderBatchVerification(batchVerification);
+      } else {
+        sideSummary.innerHTML = `
+          <div class="summary-block">
+            <h3>批次核對</h3>
+            <p class="muted">寫入完成後，這裡會列出檔案內各班的導師／課諮與學生數，供你確認。</p>
+          </div>`;
+      }
+    }
+
+    function renderBatchVerification(result) {
+      const host = document.getElementById("batch-result");
+      if (!host) return;
+      const errBlock = result.errors?.length
+        ? `<div class="hint-box" style="border-left-color:var(--danger);background:#fef2f2;">
+            有 ${result.errors.length} 列未寫入：<br/>${result.errors
+              .slice(0, 10)
+              .map((e) => escapeHtml(e))
+              .join("<br/>")}
+          </div>`
+        : "";
+      host.innerHTML = `
+        ${errBlock}
+        <div class="table-wrap" style="margin-top:12px;">
+          <table class="admin-table compact">
+            <thead>
+              <tr>
+                <th>班級</th>
+                <th>導師（寫入結果）</th>
+                <th>課諮（寫入結果）</th>
+                <th>學生數</th>
+                <th>輸入原文</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${(result.verification || [])
+                .map((v) => {
+                  const okH = v.homeroomTeacherEmail || v.homeroomTeacherName;
+                  const okC = v.counselorTeacherEmail || v.counselorTeacherName;
+                  return `<tr class="${okH && okC ? "" : "is-warn-row"}">
+                    <td><strong>${escapeHtml(v.className)}</strong></td>
+                    <td>${escapeHtml(v.homeroomTeacherName || "—")}<div class="muted">${escapeHtml(v.homeroomTeacherEmail || "")}</div></td>
+                    <td>${escapeHtml(v.counselorTeacherName || "—")}<div class="muted">${escapeHtml(v.counselorTeacherEmail || "")}</div></td>
+                    <td>${v.studentCount}</td>
+                    <td class="muted">${escapeHtml(v.inputHomeroom || "（空）")} ／ ${escapeHtml(v.inputCounselor || "（空）")}</td>
+                  </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>`;
+
+      sideSummary.innerHTML = `
+        <div class="summary-block">
+          <h3>核對摘要</h3>
+          <p><span class="k">成功寫入</span>${result.applied || 0} 班</p>
+          <p><span class="k">略過／錯誤</span>${result.errors?.length || 0} 列</p>
+          <p class="muted">下列為檔案內班級的抽樣學生（各班最多 5 人）：</p>
+        </div>
+        <div class="mini-list">
+          ${(result.verification || [])
+            .map((v) => {
+              const samples = (v.sampleStudents || [])
+                .map((s) => `${s.seatNo || "—"} ${s.displayName}`)
+                .join("、");
+              return `<div class="mini-row"><strong>${escapeHtml(v.className)}</strong><span>${escapeHtml(samples || "無學生")}</span></div>`;
+            })
+            .join("")}
+        </div>`;
+    }
+
+    async function onBatchApply() {
+      try {
+        await requireAdmin();
+        const raw = document.getElementById("batch-csv").value || "";
+        const lines = raw.split(/\r?\n/);
+        const syncStudents = document.getElementById("batch-sync-students").checked;
+        const btn = document.getElementById("btn-batch-apply");
+        btn.disabled = true;
+        btn.textContent = "寫入中…";
+        const result = await batchApplyClassAssignments(lines, {
+          syncStudents,
+          onProgress: (m) => setMsg(m),
+        });
+        batchVerification = result;
+        // 用本次回傳更新記憶體摘要，方便切到其他分頁（仍可不按讀取摘要）
+        classRows = result.classRows || classRows;
+        staffList = result.staff || staffList;
+        dataLoaded = true;
+        studentsCache.clear();
+        (result.verification || []).forEach((v) => {
+          const hit = classIndex.find((c) => c.className === v.className);
+          if (hit) hit.studentCount = v.studentCount;
+          else classIndex.push({ className: v.className, studentCount: v.studentCount });
+        });
+        updateStats();
+        setMsg(
+          `批次完成：成功 ${result.applied} 班${result.errors?.length ? `，錯誤 ${result.errors.length} 列` : ""}。下方為核對結果。`
+        );
+        renderBatchMode();
+      } catch (e) {
+        setMsg(friendlyError(e), true);
+      } finally {
+        const btn = document.getElementById("btn-batch-apply");
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "開始批次寫入並核對";
+        }
+      }
     }
 
     function renderClassMode() {

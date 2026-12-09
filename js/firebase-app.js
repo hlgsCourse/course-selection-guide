@@ -723,6 +723,253 @@ async function patchStudentClassDefaults(studentEmail, fields) {
 }
 
 /**
+ * 以信箱或姓名解析教師（只靠 staff meta，不掃全校）。
+ * @returns {{ email: string, displayName: string, role: string }}
+ */
+export function resolveStaffRef(token, staffList) {
+  const raw = String(token || "").trim();
+  if (!raw) return null;
+  const staff = staffList || [];
+  if (raw.includes("@")) {
+    const email = normalizeEmail(raw);
+    const hit = staff.find((s) => normalizeEmail(s.email) === email);
+    if (!hit) {
+      throw new Error(`教師目錄找不到信箱：${raw}`);
+    }
+    return {
+      email: normalizeEmail(hit.email),
+      displayName: String(hit.displayName || hit.email).trim(),
+      role: hit.role || "teacher",
+    };
+  }
+  const name = raw.toLowerCase();
+  const hits = staff.filter(
+    (s) => String(s.displayName || "").trim().toLowerCase() === name
+  );
+  if (hits.length === 1) {
+    return {
+      email: normalizeEmail(hits[0].email),
+      displayName: String(hits[0].displayName || hits[0].email).trim(),
+      role: hits[0].role || "teacher",
+    };
+  }
+  if (hits.length === 0) {
+    // 寬鬆：姓名包含（僅當唯一命中）
+    const soft = staff.filter((s) =>
+      String(s.displayName || "").toLowerCase().includes(name)
+    );
+    if (soft.length === 1) {
+      return {
+        email: normalizeEmail(soft[0].email),
+        displayName: String(soft[0].displayName || soft[0].email).trim(),
+        role: soft[0].role || "teacher",
+      };
+    }
+    if (soft.length > 1) {
+      throw new Error(`教師姓名「${raw}」對應到多位，請改填電子郵件。`);
+    }
+    throw new Error(`教師目錄找不到姓名：${raw}`);
+  }
+  throw new Error(`教師姓名「${raw}」對應到多位，請改填電子郵件。`);
+}
+
+/** 解析三欄批次列：班級, 導師, 課程諮詢教師 */
+export function parseClassAssignmentBatchLine(line) {
+  const parts = String(line || "")
+    .split(/[,，\t]/)
+    .map((s) => s.trim().replace(/^"|"$/g, ""));
+  if (parts.length < 3) return null;
+  const [className, homeroomToken, counselorToken] = parts;
+  return {
+    className: String(className || "").trim(),
+    homeroomToken: String(homeroomToken || "").trim(),
+    counselorToken: String(counselorToken || "").trim(),
+  };
+}
+
+export function isClassAssignmentBatchHeader(line) {
+  const head = String(line || "")
+    .split(/[,，\t]/)[0]
+    .trim()
+    .toLowerCase();
+  return ["班級", "class", "classname", "班別"].includes(head);
+}
+
+/**
+ * 批次套用班級導師／課諮（不需先讀全校名冊）。
+ * 讀取：staff meta + class meta 各 1 次；再只讀檔案內班級的學生與受影響教師。
+ * 寫入完成後回傳核對列（含該班學生數）。
+ */
+export async function batchApplyClassAssignments(rawLines, { syncStudents = true, onProgress } = {}) {
+  const lines = (rawLines || [])
+    .map((l) => String(l || "").trim())
+    .filter(Boolean)
+    .filter((l) => !isClassAssignmentBatchHeader(l));
+
+  if (!lines.length) {
+    throw new Error("沒有可匯入的資料列。格式：班級,導師,課程諮詢教師");
+  }
+
+  const report = (msg) => {
+    if (typeof onProgress === "function") onProgress(msg);
+  };
+
+  report("讀取教師目錄與班級指派索引…");
+  const [{ staff }, { classes }] = await Promise.all([
+    getStaffDirectoryMeta(),
+    getClassAssignmentsMeta(),
+  ]);
+  if (!staff.length) {
+    throw new Error(
+      "教師目錄是空的。請先在名冊管理匯入／儲存教師（會建立索引），無需讀取全校名冊。"
+    );
+  }
+
+  const parsed = [];
+  const errors = [];
+  lines.forEach((line, idx) => {
+    const row = parseClassAssignmentBatchLine(line);
+    if (!row) {
+      errors.push(`第 ${idx + 1} 行欄位不足：${line}`);
+      return;
+    }
+    if (!/^\d{3}$/.test(row.className)) {
+      errors.push(`第 ${idx + 1} 行班級須為三碼數字：${row.className || "（空）"}`);
+      return;
+    }
+    try {
+      const homeroom = row.homeroomToken ? resolveStaffRef(row.homeroomToken, staff) : null;
+      const counselor = row.counselorToken ? resolveStaffRef(row.counselorToken, staff) : null;
+      parsed.push({
+        className: row.className,
+        homeroomToken: row.homeroomToken,
+        counselorToken: row.counselorToken,
+        homeroom,
+        counselor,
+      });
+    } catch (e) {
+      errors.push(`第 ${idx + 1} 行（${row.className}）：${e.message || e}`);
+    }
+  });
+
+  if (!parsed.length) {
+    throw new Error(`沒有成功解析任何列。\n${errors.slice(0, 8).join("\n")}`);
+  }
+
+  // 先在記憶體套用，再一次寫入 meta
+  const prevByClass = {};
+  const touchedTeachers = new Set();
+  for (const row of parsed) {
+    const current = classes[row.className] || {};
+    prevByClass[row.className] = {
+      homeroomTeacherEmail: normalizeEmail(current.homeroomTeacherEmail) || "",
+      counselorTeacherEmail: normalizeEmail(current.counselorTeacherEmail) || "",
+    };
+    if (prevByClass[row.className].homeroomTeacherEmail) {
+      touchedTeachers.add(prevByClass[row.className].homeroomTeacherEmail);
+    }
+    if (prevByClass[row.className].counselorTeacherEmail) {
+      touchedTeachers.add(prevByClass[row.className].counselorTeacherEmail);
+    }
+    const nextHomeroom = row.homeroom?.email || "";
+    const nextCounselor = row.counselor?.email || "";
+    if (nextHomeroom) touchedTeachers.add(nextHomeroom);
+    if (nextCounselor) touchedTeachers.add(nextCounselor);
+    classes[row.className] = {
+      className: row.className,
+      homeroomTeacherEmail: nextHomeroom,
+      homeroomTeacherName: row.homeroom?.displayName || "",
+      counselorTeacherEmail: nextCounselor,
+      counselorTeacherName: row.counselor?.displayName || "",
+    };
+  }
+
+  report(`寫入班級指派索引（${parsed.length} 班）…`);
+  await saveClassAssignmentsMeta(classes);
+
+  // 合併班級索引鍵（不掃全校）
+  const { classes: index } = await getClassIndexMeta();
+  const indexMap = new Map(index.map((c) => [c.className, c]));
+  for (const row of parsed) {
+    if (!indexMap.has(row.className)) {
+      indexMap.set(row.className, { className: row.className, studentCount: 0 });
+    }
+  }
+  await saveClassIndexMeta([...indexMap.values()]);
+
+  // 只更新受影響教師的班級清單
+  report(`更新受影響教師清單（${touchedTeachers.size} 人）…`);
+  for (const email of touchedTeachers) {
+    const t = await getRosterEntry(email);
+    let homeroomClasses = normalizeClassList(t?.homeroomClasses);
+    let counselorClasses = normalizeClassList(t?.counselorClasses);
+    for (const row of parsed) {
+      const cn = row.className;
+      homeroomClasses = homeroomClasses.filter((c) => c !== cn);
+      counselorClasses = counselorClasses.filter((c) => c !== cn);
+      if (classes[cn]?.homeroomTeacherEmail === email) {
+        homeroomClasses = normalizeClassList([...homeroomClasses, cn]);
+      }
+      if (classes[cn]?.counselorTeacherEmail === email) {
+        counselorClasses = normalizeClassList([...counselorClasses, cn]);
+      }
+    }
+    await patchTeacherClassLists(email, { homeroomClasses, counselorClasses });
+  }
+
+  const verification = [];
+  for (let i = 0; i < parsed.length; i += 1) {
+    const row = parsed[i];
+    const saved = classes[row.className];
+    report(`核對 ${row.className}（${i + 1}/${parsed.length}）…`);
+    let students = [];
+    let synced = 0;
+    if (syncStudents) {
+      students = await listStudentsByClass(row.className);
+      for (const s of students) {
+        await patchStudentClassDefaults(s.email, {
+          homeroomTeacherEmail: saved.homeroomTeacherEmail,
+          homeroomTeacherName: saved.homeroomTeacherName,
+          classCounselorTeacherEmail: saved.counselorTeacherEmail,
+          classCounselorTeacherName: saved.counselorTeacherName,
+        });
+        synced += 1;
+      }
+      const hit = indexMap.get(row.className);
+      if (hit) hit.studentCount = students.length;
+    }
+    verification.push({
+      className: row.className,
+      inputHomeroom: row.homeroomToken,
+      inputCounselor: row.counselorToken,
+      homeroomTeacherEmail: saved.homeroomTeacherEmail,
+      homeroomTeacherName: saved.homeroomTeacherName,
+      counselorTeacherEmail: saved.counselorTeacherEmail,
+      counselorTeacherName: saved.counselorTeacherName,
+      studentCount: students.length,
+      studentsSynced: synced,
+      sampleStudents: students.slice(0, 5).map((s) => ({
+        displayName: s.displayName || s.email,
+        seatNo: s.seatNo || "",
+        email: s.email,
+      })),
+    });
+  }
+
+  if (syncStudents) {
+    await saveClassIndexMeta([...indexMap.values()]);
+  }
+
+  return {
+    applied: parsed.length,
+    errors,
+    verification,
+    classRows: classAssignmentsToRows(classes),
+    staff,
+  };
+}
+
+/**
  * 整班指定：1 次讀 meta + 更新 meta + 只讀寫該班學生與相關教師（不掃全校）。
  */
 export async function upsertClassAssignment(entry) {
